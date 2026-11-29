@@ -639,6 +639,7 @@ internal class ROS2ForUnity : IDisposable
             }
             catch
             {
+                UnregisterCtrlCHandlerStatic();
                 if (ros2csInitialized)
                 {
                     try

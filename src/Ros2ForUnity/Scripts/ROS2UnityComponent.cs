@@ -367,18 +367,17 @@ public class ROS2UnityComponent : MonoBehaviour
 
     private void FinalizeExecutorStop(Thread threadToStop)
     {
-        lock (mutex)
-        {
-            if (threadToStop == null || executorThread == threadToStop)
-            {
-                executorThread = null;
-                initialized = false;
-                stopping = false;
-            }
-        }
-
         lock (liveComponentsMutex)
         {
+            lock (mutex)
+            {
+                if (threadToStop == null || executorThread == threadToStop)
+                {
+                    executorThread = null;
+                    initialized = false;
+                    stopping = false;
+                }
+            }
             liveComponents.Remove(this);
         }
     }
