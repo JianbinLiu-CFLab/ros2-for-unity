@@ -32,7 +32,7 @@ This fork consumes the maintained ros2cs fork through `ros2cs.repos`:
 
 ```text
 https://github.com/JianbinLiu-CFLab/ros2cs.git
-version: 48e191866a5aa86070bb0f23b3a621bbfba9ec76
+version: d74d158228abff41b60f4c66669a0d066355681f
 ```
 
 The `main` branch remains the active integration line, while public build inputs are pinned to verified commit hashes for reproducibility. Pin history and purpose are tracked in `ros2cs.repos`.
@@ -46,10 +46,11 @@ Current local artifact evidence covers Windows standalone packages for ROS 2 Hum
 Verified on the current maintenance line:
 
 - Build GREEN: Windows-native Humble, Jazzy, and Lyrical standalone asset builds through `build.ps1`, using the canonical `ros2cs` workspace and documented short-path Windows layout.
+- 2026-11-29 Plan27 rebuild: Humble, Jazzy, and Lyrical were rebuilt from R2FU `9961ce9956b17d1265deef2ff41b95c275f9972d` with ros2cs `d74d158228abff41b60f4c66669a0d066355681f`. Each full validation ladder passed, including managed/native closure, native plugin compile surface, asset sanity, and `ros2cs_tests` with 6 tests and no failures. The build used a sanitized PATH that excluded the ambient Poppler directory so distro OpenSSL assets were selected deterministically.
 - Latest source release: [`v0.9.0`](https://github.com/JianbinLiu-CFLab/ros2-for-unity/releases/tag/v0.9.0).
 - Latest packaged Windows artifact: [`v0.9.0`](https://github.com/JianbinLiu-CFLab/ros2-for-unity/releases/tag/v0.9.0).
 - Current `v0.9.0` artifacts: `Ros2ForUnity_humble_standalone_windows_x86_64.zip`, `Ros2ForUnity_jazzy_standalone_windows_x86_64.zip`, and `Ros2ForUnity_lyrical_standalone_windows_x86_64.zip`. The release publishes matching `.sha256.txt` and `.manifest.json` files next to each zip. Optional `.unitypackage` outputs are created by `create_unity_package.*` and include their own adjacent `.sha256.txt`; they are not covered by the zip manifests.
-- Managed/native regression signal: `ros2cs_tests` passes as part of the Windows full-validation ladders for both Jazzy and Lyrical.
+- Managed/native regression signal: `ros2cs_tests` passes as part of the Windows full-validation ladders for Humble, Jazzy, and Lyrical.
 
 Not yet claimed:
 
