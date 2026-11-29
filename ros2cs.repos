@@ -19,10 +19,10 @@
 # - Updated the pin to include MAX_PATH fixture hardening.
 # - Updated the pin to the ros2cs v0.8.0 release tag target.
 # - Updated the pin to include NativeLibraryHandle Unity shutdown hardening.
-# - Updated the pin to the current JianbinLiu-CFLab ros2cs mainline.
+# - Updated the pin to the verified ros2cs PR #40/main baseline.
 #
 repositories:
   src/ros2cs/:
     type: git
     url:     https://github.com/JianbinLiu-CFLab/ros2cs.git
-    version: 48e191866a5aa86070bb0f23b3a621bbfba9ec76
+    version: d74d158228abff41b60f4c66669a0d066355681f
