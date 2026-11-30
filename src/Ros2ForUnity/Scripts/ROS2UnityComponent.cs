@@ -253,11 +253,6 @@ public class ROS2UnityComponent : MonoBehaviour
 
             nodeIndex = nodes.IndexOf(node);
             nativeIndex = ros2csNodes.IndexOf(node.NativeNode);
-            if (nodeIndex < 0 && nativeIndex < 0)
-            {
-                return node.IsDisposed;
-            }
-
             if (dispose && nodeSnapshotInFlight
                 && executingSnapshot != null
                 && executingSnapshot.Nodes.Contains(node.NativeNode))
@@ -268,6 +263,11 @@ public class ROS2UnityComponent : MonoBehaviour
                 if (!pendingNodeDisposals.Contains(node))
                     pendingNodeDisposals.Add(node);
                 return true;
+            }
+
+            if (nodeIndex < 0 && nativeIndex < 0)
+            {
+                return node.IsDisposed;
             }
 
             nodes.Remove(node);
