@@ -40,24 +40,18 @@ namespace ROS2
         private List<INode> ros2csNodes; // For performance in spinning
         private List<Action> executableActions;
         private HashSet<Action> executableActionSet;
-        private readonly List<Action> actionsSnapshot = new List<Action>();
-        private readonly List<INode> nodesSnapshot = new List<INode>();
         private int collectionVersion = 0;
         private int snapshotVersion = -1;
-        private volatile bool quitting = false;
+        private ROS2ExecutorSnapshot cachedSnapshot;
         private volatile bool disposeRequested = false;
         private bool cachedOk = false;
         private bool disposed = false;
-        private Thread executorThread;
-        private int interval = 2;  // Spinning / executor interval in ms
+        private ROS2ExecutorLifecycle executor;
         private object mutex = new object();
         private readonly int lifecycleOwnerThreadId;
         private readonly SynchronizationContext lifecycleSynchronizationContext;
         private int shutdownDispatchScheduled;
         private int shutdownRetryPending;
-        private double spinTimeout = 0.0001;
-        /// <summary>Held around SpinOnce; ROS2Node removals take it so they never overlap rcl_wait.</summary>
-        private readonly object spinGate = new object();
 
         public bool Ok()
         {
@@ -82,7 +76,6 @@ namespace ROS2
             lifecycleOwnerThreadId = Environment.CurrentManagedThreadId;
             lifecycleSynchronizationContext = SynchronizationContext.Current;
 ROS2ForUnity.PrewarmUnityMainThreadPaths();
-            Thread threadToStart;
             lock (mutex)
             {
                 ros2forUnity = new ROS2ForUnity();
@@ -90,10 +83,13 @@ ROS2ForUnity.PrewarmUnityMainThreadPaths();
                 ros2csNodes = new List<INode>();
                 executableActions = new List<Action>();
                 executableActionSet = new HashSet<Action>();
-
-                executorThread = new Thread(() => Tick());
-                executorThread.IsBackground = true;
-                threadToStart = executorThread;
+                executor = new ROS2ExecutorLifecycle(
+                    CaptureSnapshot,
+                    SnapshotFinished,
+                    OnExecutorStopped,
+                    ReportExecutorException,
+                    2,
+                    0.0001);
             }
 
             lock (instancesMutex)
@@ -103,7 +99,7 @@ ROS2ForUnity.PrewarmUnityMainThreadPaths();
 
             try
             {
-                threadToStart.Start();
+                executor.Start();
             }
             catch
             {
@@ -126,6 +122,7 @@ ROS2ForUnity.PrewarmUnityMainThreadPaths();
                 {
                     Debug.LogException(cleanupException);
                 }
+                executor.DisposeLifecycle();
                 throw;
             }
         }
@@ -185,7 +182,7 @@ ROS2ForUnity.PrewarmUnityMainThreadPaths();
                     }
                 }
                 ROS2Node node = new ROS2Node(name);
-                node.spinGate = spinGate;
+                node.spinGate = executor.SpinGate;
                 nodes.Add(node);
                 ros2csNodes.Add(node.NativeNode);
                 collectionVersion++;
@@ -304,88 +301,52 @@ ROS2ForUnity.PrewarmUnityMainThreadPaths();
             }
         }
 
-        /// <summary>
-        /// "Executor" thread will tick all clocks and spin the node
-        /// </summary>
-        private void Tick()
+        private ROS2ExecutorSnapshot CaptureSnapshot()
         {
-            while (!quitting)
+            lock (mutex)
             {
-                bool hasSnapshot;
+                PruneDisposedNodesLocked();
+                bool canRun = !disposed
+                    && ros2forUnity != null
+                    && nodes != null
+                    && executableActions != null
+                    && ros2csNodes != null
+                    && ros2forUnity.Ok();
 
-                lock (mutex)
+                cachedOk = canRun;
+                if (!canRun)
                 {
-                    PruneDisposedNodesLocked();
-                    hasSnapshot = !quitting
-                                  && !disposed
-                                  && ros2forUnity != null
-                                  && nodes != null
-                                  && executableActions != null
-                                  && ros2csNodes != null
-                                  && ros2forUnity.Ok();
-
-                    cachedOk = hasSnapshot;
-                    if (hasSnapshot && snapshotVersion != collectionVersion)
-                    {
-                        actionsSnapshot.Clear();
-                        actionsSnapshot.AddRange(executableActions);
-                        nodesSnapshot.Clear();
-                        nodesSnapshot.AddRange(ros2csNodes);
-                        snapshotVersion = collectionVersion;
-                    }
+                    return null;
                 }
 
-                if (hasSnapshot)
-                    RunExecutorSnapshot();
+                if (cachedSnapshot == null || snapshotVersion != collectionVersion)
+                {
+                    cachedSnapshot = new ROS2ExecutorSnapshot(
+                        executableActions.ToArray(),
+                        new List<INode>(ros2csNodes));
+                    snapshotVersion = collectionVersion;
+                }
 
-                Thread.Sleep(interval);
+                return cachedSnapshot;
             }
         }
 
-        private void RunExecutorSnapshot()
+        private void SnapshotFinished()
         {
-            List<Exception> exceptions = null;
-            foreach (Action action in actionsSnapshot)
-            {
-                try
-                {
-                    action();
-                }
-                catch (Exception e)
-                {
-                    AddException(ref exceptions, e);
-                }
-            }
-
-            if (nodesSnapshot.Count > 0)
-            {
-                try
-                {
-                    lock (spinGate)
-                    {
-                        Ros2cs.SpinOnce(nodesSnapshot, spinTimeout);
-                    }
-                }
-                catch (Exception e)
-                {
-                    if (!quitting)
-                        AddException(ref exceptions, e);
-                }
-            }
-
-            if (exceptions == null)
-                return;
-
-            foreach (Exception exception in exceptions)
-                Debug.LogException(exception);
         }
 
-        private static void AddException(ref List<Exception> exceptions, Exception exception)
+        private void OnExecutorStopped()
         {
-            if (exceptions == null)
-                exceptions = new List<Exception>();
+            if (disposeRequested)
+            {
+                ScheduleShutdownRetry();
+            }
+            ROS2ForUnity.RetryPendingShutdown();
+        }
 
-            exceptions.Add(exception);
+        private static void ReportExecutorException(Exception exception)
+        {
+            Debug.LogException(exception);
         }
 
         private bool RequestStopForRosShutdown()
@@ -574,31 +535,23 @@ ROS2ForUnity.PrewarmUnityMainThreadPaths();
 
         private bool StopExecutor()
         {
-            quitting = true;
-            Thread threadToJoin = Volatile.Read(ref executorThread);
+            ROS2ExecutorLifecycle lifecycle = executor;
+            if (lifecycle == null)
+            {
+                return true;
+            }
 
-            if (threadToJoin == Thread.CurrentThread)
+            if (lifecycle.IsExecutorThread)
             {
                 Debug.LogError(
                     "ROS2UnityCore cannot stop or dispose from its executor thread.");
                 return false;
             }
 
-            if (threadToJoin != null)
+            if (!lifecycle.Stop())
             {
-                if (!threadToJoin.Join(TimeSpan.FromSeconds(2)))
-                {
-                    Debug.LogWarning("ROS2UnityCore executor thread did not stop within 2 seconds");
-                    return false;
-                }
-            }
-
-            lock (mutex)
-            {
-                if (ReferenceEquals(executorThread, threadToJoin))
-                {
-                    executorThread = null;
-                }
+                Debug.LogWarning("ROS2UnityCore executor thread did not stop within 2 seconds");
+                return false;
             }
 
             return true;
@@ -638,14 +591,16 @@ ROS2ForUnity.PrewarmUnityMainThreadPaths();
                 executableActionSet = null;
                 nodes = null;
                 ros2csNodes = null;
-                actionsSnapshot.Clear();
-                nodesSnapshot.Clear();
+                cachedSnapshot = null;
+                ROS2ExecutorLifecycle lifecycle = executor;
+                executor = null;
                 collectionVersion++;
                 snapshotVersion = collectionVersion;
                 lock (instancesMutex)
                 {
                     instances.Remove(this);
                 }
+                lifecycle.DisposeLifecycle();
                 return true;
             }
             finally
@@ -707,16 +662,14 @@ ROS2ForUnity.PrewarmUnityMainThreadPaths();
 
         private bool IsLifecycleOwnerThread()
         {
-            Thread thread = Volatile.Read(ref executorThread);
             return Environment.CurrentManagedThreadId == lifecycleOwnerThreadId
-                && (thread == null || !ReferenceEquals(thread, Thread.CurrentThread));
+                && (executor == null || executor.IsLifecycleOwnerThread);
         }
 
         private void EnsureNotExecutorThread()
         {
-            Thread thread = Volatile.Read(ref executorThread);
             if (Environment.CurrentManagedThreadId != lifecycleOwnerThreadId
-                || (thread != null && ReferenceEquals(thread, Thread.CurrentThread)))
+                || (executor != null && executor.IsExecutorThread))
             {
                 throw new InvalidOperationException(
                     "ROS2UnityCore lifecycle operations must be requested from the lifecycle owner thread.");

@@ -38,9 +38,16 @@ namespace ROS2
 /// </summary>
 internal class ROS2ForUnity : IDisposable
 {
-    private static bool isInitialized = false;
+    private enum LifecycleState
+    {
+        Uninitialized,
+        Initialized,
+        ShuttingDown,
+        ShutdownPending
+    }
+
     private static readonly object initMutex = new object();
-    private static bool shutdownInProgress = false;
+    private static LifecycleState lifecycleState = LifecycleState.Uninitialized;
     private static bool shutdownCompletionInProgress = false;
     private static bool shutdownCompletionPending = false;
     private static int referenceCount = 0;
@@ -571,12 +578,13 @@ internal class ROS2ForUnity : IDisposable
     {
         lock (initMutex)
         {
-            if (shutdownInProgress)
+            if (lifecycleState == LifecycleState.ShuttingDown
+                || lifecycleState == LifecycleState.ShutdownPending)
             {
                 throw new InvalidOperationException("Ros2 For Unity is shutting down and cannot create a new context reference.");
             }
 
-            if (isInitialized)
+            if (lifecycleState == LifecycleState.Initialized)
             {
                 referenceCount++;
                 ownsReference = true;
@@ -639,7 +647,7 @@ internal class ROS2ForUnity : IDisposable
 #if UNITY_EDITOR
                 RegisterEditorHandlers();
 #endif
-                isInitialized = true;
+                lifecycleState = LifecycleState.Initialized;
                 referenceCount = 1;
                 ownsReference = true;
             }
@@ -665,7 +673,7 @@ internal class ROS2ForUnity : IDisposable
 
     private static void ThrowIfUninitialized(string callContext)
     {
-        if (!isInitialized)
+        if (lifecycleState != LifecycleState.Initialized)
         {
             throw new InvalidOperationException("Ros2 For Unity is not initialized, can't " + callContext);
         }
@@ -679,7 +687,7 @@ internal class ROS2ForUnity : IDisposable
     {
         lock (initMutex)
         {
-            if (!isInitialized || shutdownInProgress)
+            if (lifecycleState != LifecycleState.Initialized)
             {
                 return false;
             }
@@ -743,19 +751,19 @@ internal class ROS2ForUnity : IDisposable
 
     private static bool TryBeginShutdownLocked()
     {
-        if (shutdownInProgress)
+        if (lifecycleState == LifecycleState.ShuttingDown
+            || lifecycleState == LifecycleState.ShutdownPending)
         {
             return false;
         }
 
-        shutdownInProgress = true;
-        if (!isInitialized)
+        if (lifecycleState != LifecycleState.Initialized)
         {
             referenceCount = 0;
-            shutdownInProgress = false;
             return false;
         }
 
+        lifecycleState = LifecycleState.ShuttingDown;
         return true;
     }
 
@@ -763,7 +771,8 @@ internal class ROS2ForUnity : IDisposable
     {
         lock (initMutex)
         {
-            if (!shutdownInProgress || !isInitialized)
+            if (lifecycleState != LifecycleState.ShuttingDown
+                && lifecycleState != LifecycleState.ShutdownPending)
             {
                 return;
             }
@@ -774,6 +783,7 @@ internal class ROS2ForUnity : IDisposable
                 return;
             }
 
+            lifecycleState = LifecycleState.ShuttingDown;
             shutdownCompletionInProgress = true;
             shutdownCompletionPending = false;
         }
@@ -794,6 +804,7 @@ internal class ROS2ForUnity : IDisposable
         {
             lock (initMutex)
             {
+                lifecycleState = LifecycleState.ShutdownPending;
                 shutdownCompletionPending = true;
                 shutdownCompletionInProgress = false;
             }
@@ -803,7 +814,7 @@ internal class ROS2ForUnity : IDisposable
         bool shutdownFailed = false;
         lock (initMutex)
         {
-            if (!isInitialized)
+            if (lifecycleState == LifecycleState.Uninitialized)
             {
                 referenceCount = 0;
                 shutdownCompletionPending = false;
@@ -829,10 +840,13 @@ internal class ROS2ForUnity : IDisposable
             {
                 if (!shutdownFailed)
                 {
-                    isInitialized = false;
+                    lifecycleState = LifecycleState.Uninitialized;
                     referenceCount = 0;
-                    shutdownInProgress = false;
                     shutdownCompletionPending = false;
+                }
+                else
+                {
+                    lifecycleState = LifecycleState.ShutdownPending;
                 }
                 shutdownCompletionInProgress = false;
                 if (!shutdownFailed)
@@ -853,7 +867,8 @@ internal class ROS2ForUnity : IDisposable
     {
         lock (initMutex)
         {
-            if (!shutdownInProgress || !isInitialized)
+            if (lifecycleState != LifecycleState.ShuttingDown
+                && lifecycleState != LifecycleState.ShutdownPending)
             {
                 return;
             }
