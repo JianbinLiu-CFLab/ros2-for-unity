@@ -783,6 +783,7 @@ internal class ROS2ForUnity : IDisposable
                 return;
             }
 
+            lifecycleState = LifecycleState.ShuttingDown;
             shutdownCompletionInProgress = true;
             shutdownCompletionPending = false;
         }
