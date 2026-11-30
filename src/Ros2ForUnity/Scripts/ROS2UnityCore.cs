@@ -42,6 +42,7 @@ namespace ROS2
         private HashSet<Action> executableActionSet;
         private int collectionVersion = 0;
         private int snapshotVersion = -1;
+        private ROS2ExecutorSnapshot cachedSnapshot;
         private volatile bool disposeRequested = false;
         private bool cachedOk = false;
         private bool disposed = false;
@@ -318,10 +319,15 @@ ROS2ForUnity.PrewarmUnityMainThreadPaths();
                     return null;
                 }
 
-                snapshotVersion = collectionVersion;
-                return new ROS2ExecutorSnapshot(
-                    executableActions.ToArray(),
-                    new List<INode>(ros2csNodes));
+                if (cachedSnapshot == null || snapshotVersion != collectionVersion)
+                {
+                    cachedSnapshot = new ROS2ExecutorSnapshot(
+                        executableActions.ToArray(),
+                        new List<INode>(ros2csNodes));
+                    snapshotVersion = collectionVersion;
+                }
+
+                return cachedSnapshot;
             }
         }
 
@@ -529,14 +535,20 @@ ROS2ForUnity.PrewarmUnityMainThreadPaths();
 
         private bool StopExecutor()
         {
-            if (executor.IsExecutorThread)
+            ROS2ExecutorLifecycle lifecycle = executor;
+            if (lifecycle == null)
+            {
+                return true;
+            }
+
+            if (lifecycle.IsExecutorThread)
             {
                 Debug.LogError(
                     "ROS2UnityCore cannot stop or dispose from its executor thread.");
                 return false;
             }
 
-            if (!executor.Stop())
+            if (!lifecycle.Stop())
             {
                 Debug.LogWarning("ROS2UnityCore executor thread did not stop within 2 seconds");
                 return false;
@@ -579,6 +591,7 @@ ROS2ForUnity.PrewarmUnityMainThreadPaths();
                 executableActionSet = null;
                 nodes = null;
                 ros2csNodes = null;
+                cachedSnapshot = null;
                 ROS2ExecutorLifecycle lifecycle = executor;
                 executor = null;
                 collectionVersion++;

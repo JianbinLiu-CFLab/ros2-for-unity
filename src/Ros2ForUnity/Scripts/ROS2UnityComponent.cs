@@ -46,6 +46,8 @@ public class ROS2UnityComponent : MonoBehaviour
     private readonly List<ROS2Node> pendingNodeDisposals = new List<ROS2Node>();
     private int collectionVersion = 0;
     private int snapshotVersion = -1;
+    private ROS2ExecutorSnapshot cachedSnapshot;
+    private ROS2ExecutorSnapshot executingSnapshot;
     private bool nodeSnapshotInFlight = false;
     private bool initialized = false;
     private volatile bool cachedOk = false;
@@ -249,7 +251,16 @@ public class ROS2UnityComponent : MonoBehaviour
                 return node.IsDisposed;
             }
 
-            if (dispose && nodeSnapshotInFlight)
+            nodeIndex = nodes.IndexOf(node);
+            nativeIndex = ros2csNodes.IndexOf(node.NativeNode);
+            if (nodeIndex < 0 && nativeIndex < 0)
+            {
+                return node.IsDisposed;
+            }
+
+            if (dispose && nodeSnapshotInFlight
+                && executingSnapshot != null
+                && executingSnapshot.Nodes.Contains(node.NativeNode))
             {
                 nodes.Remove(node);
                 ros2csNodes.Remove(node.NativeNode);
@@ -257,13 +268,6 @@ public class ROS2UnityComponent : MonoBehaviour
                 if (!pendingNodeDisposals.Contains(node))
                     pendingNodeDisposals.Add(node);
                 return true;
-            }
-
-            nodeIndex = nodes.IndexOf(node);
-            nativeIndex = ros2csNodes.IndexOf(node.NativeNode);
-            if (nodeIndex < 0 && nativeIndex < 0)
-            {
-                return node.IsDisposed;
             }
 
             nodes.Remove(node);
@@ -361,14 +365,21 @@ public class ROS2UnityComponent : MonoBehaviour
             if (!canRun)
             {
                 nodeSnapshotInFlight = false;
+                executingSnapshot = null;
                 return null;
             }
 
-            snapshotVersion = collectionVersion;
-            nodeSnapshotInFlight = ros2csNodes.Count > 0;
-            return new ROS2ExecutorSnapshot(
-                executableActions.ToArray(),
-                new List<INode>(ros2csNodes));
+            if (cachedSnapshot == null || snapshotVersion != collectionVersion)
+            {
+                cachedSnapshot = new ROS2ExecutorSnapshot(
+                    executableActions.ToArray(),
+                    new List<INode>(ros2csNodes));
+                snapshotVersion = collectionVersion;
+            }
+
+            executingSnapshot = cachedSnapshot;
+            nodeSnapshotInFlight = cachedSnapshot.Nodes.Count > 0;
+            return cachedSnapshot;
         }
     }
 
@@ -377,6 +388,7 @@ public class ROS2UnityComponent : MonoBehaviour
         lock (mutex)
         {
             nodeSnapshotInFlight = false;
+            executingSnapshot = null;
             Monitor.PulseAll(mutex);
         }
     }
@@ -731,6 +743,8 @@ public class ROS2UnityComponent : MonoBehaviour
             executableActionSet = null;
             nodes = null;
             ros2csNodes = null;
+            cachedSnapshot = null;
+            executingSnapshot = null;
             ROS2ExecutorLifecycle lifecycle = executor;
             executor = null;
             nodeSnapshotInFlight = false;
