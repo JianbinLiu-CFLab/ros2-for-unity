@@ -1,10 +1,6 @@
 // Copyright 2019-2021 Robotec.ai.
-// Modifications Copyright (c) 2026 Jianbin Liu.
-//
-// Fork modifications:
-// - Replaced eager Awake-style initialization with LazyConstruct() for early caller access.
-// - Added delayed FixedUpdate executor startup and live-component shutdown coordination.
-// - Added deterministic, idempotent shutdown across OnApplicationQuit and OnDestroy.
+// Modifications Copyright (c) 2026 Jianbin Liu and Unity2Foxglove contributors.
+// U2F-LOCAL-PATCH: keep executor shutdown bounded and preserve nodes when the executor cannot stop cleanly.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -30,88 +26,180 @@ namespace ROS2
 /// <summary>
 /// The principal MonoBehaviour class for handling ros2 nodes and executables.
 /// Use this to create ros2 node, check ros2 status.
-/// Spins and executes actions (e. g. clock, sensor publish triggers) in a dedicated thread.
-/// Multiple component instances are expected to work because the underlying ROS2 layer reference-counts init/shutdown.
+/// Spins and executes actions (e. g. clock, sensor publish triggers) in a dedicated thread
+/// TODO: this is meant to be used as a one-of (a singleton). Enforce. However, things should work
+/// anyway with more than one since the underlying library can handle multiple init and shutdown calls,
+/// and does node name uniqueness check independently.
 /// </summary>
+[DefaultExecutionOrder(-100)]
+[DisallowMultipleComponent]
 public class ROS2UnityComponent : MonoBehaviour
 {
-    private const int SpinIntervalMilliseconds = 2;
-    private const double SpinTimeoutSeconds = 0.0001; // 100 us; keeps spin non-blocking relative to the 2 ms tick interval.
-    private static readonly TimeSpan ExecutorJoinTimeout = TimeSpan.FromSeconds(2); // Allow up to 2 s for Tick() to observe quitting and exit.
-
-    private static readonly object liveComponentsMutex = new object();
-    private static readonly HashSet<ROS2UnityComponent> liveComponents = new HashSet<ROS2UnityComponent>();
+    private static readonly HashSet<ROS2UnityComponent> instances = new HashSet<ROS2UnityComponent>();
+    private static readonly object instancesMutex = new object();
 
     private ROS2ForUnity ros2forUnity;
     private List<ROS2Node> nodes;
     private List<INode> ros2csNodes; // For performance in spinning
     private List<Action> executableActions;
     private HashSet<Action> executableActionSet;
-    private Action[] actionsSnapshot = new Action[0];
-    private List<INode> nodesSnapshot = new List<INode>();
-    // Snapshot versions let Tick() reuse arrays unless node/executable collections changed.
+    private readonly List<Action> actionsSnapshot = new List<Action>();
+    private readonly List<INode> nodesSnapshot = new List<INode>();
+    private readonly List<ROS2Node> pendingNodeDisposals = new List<ROS2Node>();
     private int collectionVersion = 0;
     private int snapshotVersion = -1;
+    private bool nodeSnapshotInFlight = false;
     private bool initialized = false;
-    private bool stopping = false;
-    // volatile: Tick() reads this lock-free in its loop condition after StopExecutor() sets it.
+    private volatile bool executorStarted = false;
     private volatile bool quitting = false;
+    private volatile bool cachedOk = false;
+    private volatile bool runtimeShutdownRequested = false;
+    private volatile bool shutdownRequested = false;
+    private int shutdownInProgress = 0;
     private bool disposed = false;
-    private bool shutdownRequested = false;
-    private bool cleanupCompleted = false;
     private Thread executorThread;
-    private readonly ManualResetEventSlim executorStopped = new ManualResetEventSlim(true);
-    private readonly object mutex = new object();
+    private int lifecycleOwnerThreadId;
+    private SynchronizationContext lifecycleSynchronizationContext;
+    private int shutdownDispatchScheduled;
+    private int interval = 2;  // Spinning / executor interval in ms
+    private object mutex = new object();
+    private double spinTimeout = 0.0001;
+    /// <summary>Held around SpinOnce; ROS2Node removals take it so they never overlap rcl_wait.</summary>
+    private readonly object spinGate = new object();
 
-    /// <summary>
-    /// Returns whether this component has a live ROS2ForUnity context and has not been shut down.
-    /// </summary>
     public bool Ok()
     {
+        bool needsConstruct;
         lock (mutex)
         {
-            if (disposed)
+            if (shutdownRequested || disposed)
                 return false;
-            if (ros2forUnity == null)
+
+            if (initialized && cachedOk && nodes != null && ros2forUnity != null)
+                return true;
+
+            needsConstruct = ros2forUnity == null;
+        }
+
+        if (needsConstruct)
+        {
+            try
+            {
+                EnsureNotExecutorThread();
                 LazyConstruct();
-            return (nodes != null && ros2forUnity.Ok());
+            }
+            catch (ObjectDisposedException)
+            {
+                return false;
+            }
+        }
+
+        lock (mutex)
+        {
+            if (shutdownRequested || disposed || nodes == null || ros2forUnity == null)
+            {
+                cachedOk = false;
+                return false;
+            }
+
+            if (initialized && cachedOk)
+                return true;
+
+            cachedOk = ros2forUnity.Ok();
+            return cachedOk;
         }
     }
 
-    /// <summary>
-    /// Lazily initializes ROS2ForUnity state for callers that access Ok() or CreateNode() before Start().
-    /// </summary>
     private void LazyConstruct()
     {
         lock (mutex)
         {
             ThrowIfDisposed();
+            if (runtimeShutdownRequested)
+            {
+                throw new ObjectDisposedException(nameof(ROS2UnityComponent));
+            }
+
             if (ros2forUnity != null)
                 return;
 
+            int currentThreadId = Environment.CurrentManagedThreadId;
+            int observedOwnerThreadId = Interlocked.CompareExchange(
+                ref lifecycleOwnerThreadId,
+                currentThreadId,
+                0);
+            int ownerThreadId = observedOwnerThreadId == 0
+                ? currentThreadId
+                : observedOwnerThreadId;
+            if (ownerThreadId != currentThreadId)
+            {
+                throw new InvalidOperationException(
+                    "ROS2UnityComponent lifecycle construction must run on the lifecycle owner thread.");
+            }
+            if (lifecycleSynchronizationContext == null)
+            {
+                lifecycleSynchronizationContext = SynchronizationContext.Current;
+            }
+
             ros2forUnity = new ROS2ForUnity();
+            runtimeShutdownRequested = false;
             nodes = new List<ROS2Node>();
             ros2csNodes = new List<INode>();
             executableActions = new List<Action>();
             executableActionSet = new HashSet<Action>();
+
+            lock (instancesMutex)
+            {
+                instances.Add(this);
+            }
         }
     }
 
-    /// <summary>
-    /// Ensures the component is initialized when Unity starts the Behaviour.
-    /// </summary>
+    public static bool StopAllExecutorsForRosShutdown()
+    {
+        bool allStopped = ROS2UnityCore.StopAllExecutorsForRosShutdown();
+        List<ROS2UnityComponent> snapshot;
+        lock (instancesMutex)
+        {
+            snapshot = new List<ROS2UnityComponent>(instances);
+        }
+
+        foreach (ROS2UnityComponent component in snapshot)
+        {
+            if (component == null)
+                continue;
+
+            if (!component.StopForRosShutdown())
+                allStopped = false;
+        }
+
+        return allStopped;
+    }
+
+    void Awake()
+    {
+        int currentThreadId = Environment.CurrentManagedThreadId;
+        int observedOwnerThreadId = Interlocked.CompareExchange(
+            ref lifecycleOwnerThreadId,
+            currentThreadId,
+            0);
+        if (observedOwnerThreadId != 0 && observedOwnerThreadId != currentThreadId)
+        {
+            throw new InvalidOperationException(
+                "ROS2UnityComponent lifecycle owner was established on another thread.");
+        }
+        lifecycleSynchronizationContext = SynchronizationContext.Current;
+        ROS2ForUnity.PrewarmUnityMainThreadPaths();
+    }
+
     void Start()
     {
-        // Executor spinning begins on the first FixedUpdate, so subscriptions created in Start
-        // receive callbacks after the first physics-timestep spin.
         LazyConstruct();
     }
 
-    /// <summary>
-    /// Creates a uniquely named ROS 2 node managed by this component.
-    /// </summary>
     public ROS2Node CreateNode(string name)
     {
+        EnsureNotExecutorThread();
         LazyConstruct();
 
         lock (mutex)
@@ -125,63 +213,105 @@ public class ROS2UnityComponent : MonoBehaviour
                 }
             }
             ROS2Node node = new ROS2Node(name);
+            node.spinGate = spinGate;
             nodes.Add(node);
-            ros2csNodes.Add(node.node);
+            ros2csNodes.Add(node.NativeNode);
             collectionVersion++;
             return node;
         }
     }
 
-    /// <summary>
-    /// Removes and disposes a node previously created by this component.
-    /// </summary>
     public void RemoveNode(ROS2Node node)
     {
-        RemoveNode(node, true);
+        TryRemoveNode(node, true);
     }
 
-    /// <summary>
-    /// Removes a node from this component without disposing it.
-    /// </summary>
     public void DetachNode(ROS2Node node)
     {
-        RemoveNode(node, false);
+        TryRemoveNode(node, false);
     }
 
-    /// <summary>
-    /// Removes a node and optionally disposes it.
-    /// </summary>
-    public void RemoveNode(ROS2Node node, bool dispose)
+    public bool TryRemoveNode(ROS2Node node, bool dispose = true)
     {
+        if (dispose)
+            EnsureNotExecutorThread();
+
         if (node == null)
         {
-            return;
+            return false;
         }
 
-        bool removed = false;
+        int nodeIndex = -1;
+        int nativeIndex = -1;
         lock (mutex)
         {
-            if (nodes != null)
+            if (nodes == null || ros2csNodes == null)
             {
-                removed = nodes.Remove(node);
-                bool removedRos2csNode = ros2csNodes.Remove(node.node);
-                if (removed || removedRos2csNode)
-                {
-                    collectionVersion++;
-                }
+                return node.IsDisposed;
             }
+
+            if (dispose && nodeSnapshotInFlight && nodesSnapshot.Contains(node.NativeNode))
+            {
+                nodes.Remove(node);
+                ros2csNodes.Remove(node.NativeNode);
+                collectionVersion++;
+                if (!pendingNodeDisposals.Contains(node))
+                    pendingNodeDisposals.Add(node);
+                return true;
+            }
+
+            nodeIndex = nodes.IndexOf(node);
+            nativeIndex = ros2csNodes.IndexOf(node.NativeNode);
+            if (nodeIndex < 0 && nativeIndex < 0)
+            {
+                return node.IsDisposed;
+            }
+
+            nodes.Remove(node);
+            ros2csNodes.Remove(node.NativeNode);
+            collectionVersion++;
         }
 
-        if (dispose && removed)
+        if (!dispose)
         {
-            node.Dispose();
+            return true;
         }
+
+        if (node.TryDispose())
+        {
+            return true;
+        }
+
+        lock (mutex)
+        {
+            if (nodes != null && !nodes.Contains(node))
+            {
+                int insertAt = Math.Min(nodeIndex < 0 ? nodes.Count : nodeIndex, nodes.Count);
+                nodes.Insert(insertAt, node);
+            }
+
+            if (ros2csNodes != null && !ros2csNodes.Contains(node.NativeNode))
+            {
+                int insertAt = Math.Min(nativeIndex < 0 ? ros2csNodes.Count : nativeIndex, ros2csNodes.Count);
+                ros2csNodes.Insert(insertAt, node.NativeNode);
+            }
+
+            collectionVersion++;
+        }
+        return false;
+    }
+
+    public void RemoveNode(ROS2Node node, bool dispose)
+    {
+        TryRemoveNode(node, dispose);
     }
 
     /// <summary>
     /// Works as a simple executor registration analogue. These functions will be called with each Tick()
     /// Actions need to take care of correct call resolution by checking in their body (TODO)
     /// Make sure actions are lightweight (TODO - separate out threads for spinning and executables?)
+    /// Executor ticks run from a versioned snapshot outside the registration lock; after
+    /// UnregisterExecutable returns, an action that was already captured may run once more.
     /// </summary>
     public void RegisterExecutable(Action executable)
     {
@@ -198,18 +328,18 @@ public class ROS2UnityComponent : MonoBehaviour
         }
     }
 
-    /// <summary>
-    /// Removes an executable action from the background tick loop.
-    /// </summary>
     public void UnregisterExecutable(Action executable)
     {
         lock (mutex)
         {
             if (executableActions != null)
             {
-                if (executableActionSet.Remove(executable))
+                if (executableActionSet != null)
                 {
-                    executableActions.Remove(executable);
+                    executableActionSet.Remove(executable);
+                }
+                if (executableActions.Remove(executable))
+                {
                     collectionVersion++;
                 }
             }
@@ -221,306 +351,572 @@ public class ROS2UnityComponent : MonoBehaviour
     /// </summary>
     private void Tick()
     {
+        while (!quitting)
+        {
+            bool hasSnapshot;
+
+            lock (mutex)
+            {
+                PruneDisposedNodesLocked();
+                hasSnapshot = !quitting
+                    && !disposed && ros2forUnity != null && nodes != null && executableActions != null && ros2csNodes != null
+                    && ros2forUnity.Ok();
+
+                cachedOk = hasSnapshot;
+                if (hasSnapshot && snapshotVersion != collectionVersion)
+                {
+                    actionsSnapshot.Clear();
+                    actionsSnapshot.AddRange(executableActions);
+                    nodesSnapshot.Clear();
+                    nodesSnapshot.AddRange(ros2csNodes);
+                    snapshotVersion = collectionVersion;
+                }
+
+                nodeSnapshotInFlight = hasSnapshot && nodesSnapshot.Count > 0;
+            }
+
+            if (hasSnapshot)
+            {
+                RunExecutorSnapshot();
+            }
+            Thread.Sleep(interval);
+        }
+    }
+
+    private void RunExecutorSnapshot()
+    {
         try
         {
-            while (!quitting)
+            List<Exception> exceptions = null;
+            foreach (Action action in actionsSnapshot)
             {
-                bool hasSnapshot = false;
-                Action[] actionsToExecute = null;
-                List<INode> nodesToSpin = null;
-
-                lock (mutex)
+                try
                 {
-                    if (!quitting && !disposed && ros2forUnity != null && nodes != null && ros2forUnity.Ok())
+                    action();
+                }
+                catch (Exception e)
+                {
+                    AddException(ref exceptions, e);
+                }
+            }
+
+            if (nodesSnapshot.Count > 0)
+            {
+                try
+                {
+                    lock (spinGate)
                     {
-                        if (snapshotVersion != collectionVersion)
-                        {
-                            actionsSnapshot = executableActions.ToArray();
-                            nodesSnapshot = new List<INode>(ros2csNodes);
-                            snapshotVersion = collectionVersion;
-                        }
-                        actionsToExecute = actionsSnapshot;
-                        nodesToSpin = nodesSnapshot;
-                        hasSnapshot = true;
+                        Ros2cs.SpinOnce(nodesSnapshot, spinTimeout);
                     }
                 }
-
-                if (hasSnapshot)
+                catch (Exception e)
                 {
-                    foreach (Action action in actionsToExecute)
+                    if (!quitting)
                     {
-                        try
-                        {
-                            action();
-                        }
-                        catch (Exception e)
-                        {
-                            Debug.LogException(e);
-                        }
-                    }
-
-                    if (nodesToSpin.Count > 0)
-                    {
-                        try
-                        {
-                            Ros2cs.SpinOnce(nodesToSpin, SpinTimeoutSeconds);
-                        }
-                        catch (Exception e)
-                        {
-                            if (!quitting)
-                            {
-                                Debug.LogException(e);
-                            }
-                        }
+                        AddException(ref exceptions, e);
                     }
                 }
-                Thread.Sleep(SpinIntervalMilliseconds);
+            }
+
+            if (exceptions == null)
+            {
+                return;
+            }
+
+            foreach (Exception exception in exceptions)
+            {
+                Debug.LogException(exception);
             }
         }
         finally
         {
-            executorStopped.Set();
-            FinalizeExecutorStop(Thread.CurrentThread);
-            bool shouldCompleteShutdown;
             lock (mutex)
             {
-                shouldCompleteShutdown = shutdownRequested && !cleanupCompleted;
+                nodeSnapshotInFlight = false;
+                Monitor.PulseAll(mutex);
             }
-            if (shouldCompleteShutdown)
-            {
-                CompleteShutdown();
-            }
-            ROS2ForUnity.RetryPendingShutdown();
         }
     }
 
-    /// <summary>
-    /// Starts the executor from Unity's fixed-timestep loop so ROS spin cadence follows physics updates.
-    /// </summary>
+    private void RetryPendingNodeDisposals()
+    {
+        List<ROS2Node> pending;
+        lock (mutex)
+        {
+            if (pendingNodeDisposals.Count == 0)
+                return;
+            pending = new List<ROS2Node>(pendingNodeDisposals);
+            pendingNodeDisposals.Clear();
+        }
+
+        foreach (ROS2Node node in pending)
+        {
+            bool disposedNode;
+            try
+            {
+                disposedNode = node.TryDispose();
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+                disposedNode = false;
+            }
+
+            if (!disposedNode)
+            {
+                lock (mutex)
+                {
+                    if (!pendingNodeDisposals.Contains(node))
+                        pendingNodeDisposals.Add(node);
+                }
+            }
+        }
+    }
+
+    private static void AddException(ref List<Exception> exceptions, Exception exception)
+    {
+        if (exceptions == null)
+        {
+            exceptions = new List<Exception>();
+        }
+
+        exceptions.Add(exception);
+    }
+
     void FixedUpdate()
     {
-        // Start on the first fixed-timestep update so executor spin timing follows Unity physics cadence.
+        if (IsLifecycleOwnerThread())
+            RetryPendingNodeDisposals();
+
+        ROS2UnityCore.RetryPendingShutdownsOnCurrentThread();
+        if (runtimeShutdownRequested && IsLifecycleOwnerThread())
+        {
+            StopForRosShutdown();
+            ROS2ForUnity.RetryPendingShutdown();
+            return;
+        }
+
+        if (executorStarted)
+        {
+            return;
+        }
+
         StartExecutor();
     }
 
     private void StartExecutor()
     {
         Thread threadToStart = null;
-        lock (liveComponentsMutex)
+        bool previousInitialized;
+        bool previousExecutorStarted;
+        bool previousQuitting;
+        bool previousCachedOk;
+        lock (mutex)
+        {
+            if (initialized || shutdownRequested || disposed || runtimeShutdownRequested || ros2forUnity == null || nodes == null)
+            {
+                return;
+            }
+
+            previousInitialized = initialized;
+            previousExecutorStarted = executorStarted;
+            previousQuitting = quitting;
+            previousCachedOk = cachedOk;
+            quitting = false;
+            executorThread = new Thread(() => Tick());
+            executorThread.IsBackground = true;
+            initialized = true;
+            executorStarted = true;
+            threadToStart = executorThread;
+        }
+
+        try
+        {
+            threadToStart.Start();
+        }
+        catch
         {
             lock (mutex)
             {
-                if (initialized || stopping || disposed || ros2forUnity == null || !ros2forUnity.Ok())
+                if (ReferenceEquals(executorThread, threadToStart))
                 {
-                    return;
+                    executorThread = null;
+                    initialized = previousInitialized;
+                    executorStarted = previousExecutorStarted;
+                    quitting = previousQuitting;
+                    cachedOk = previousCachedOk;
                 }
-
-                quitting = false;
-                executorStopped.Reset();
-                executorThread = new Thread(() => Tick());
-                // Background thread: does not prevent process exit if Shutdown() is missed during teardown.
-                executorThread.IsBackground = true;
-                initialized = true;
-                liveComponents.Add(this);
-                threadToStart = executorThread;
             }
-            threadToStart.Start();
+            throw;
+        }
+    }
+
+    private bool StopForRosShutdown()
+    {
+        if (!IsLifecycleOwnerThread())
+        {
+            MarkRuntimeShutdownPendingExecutor();
+            return false;
+        }
+
+        lock (mutex)
+        {
+            if (disposed)
+                return true;
+        }
+
+        bool executorStopped = StopExecutor();
+        if (!executorStopped)
+        {
+            MarkRuntimeShutdownPendingExecutor();
+            Debug.LogError(
+                "ROS2UnityComponent executor is still active during ROS shutdown; " +
+                "native ownership remains active.");
+            return false;
+        }
+
+        if (!DisposeNodes())
+        {
+            MarkRuntimeShutdownPendingExecutor();
+            Debug.LogError(
+                "ROS2UnityComponent could not dispose every node during ROS shutdown; " +
+                "native ownership remains active for retry.");
+            return false;
+        }
+
+        ROS2ForUnity instance;
+        if (!TryDetachRuntimeState(true, out instance))
+            return false;
+
+        if (instance != null)
+            instance.DestroyROS2ForUnity();
+        return true;
+    }
+
+    private void MarkRuntimeShutdown()
+    {
+        lock (mutex)
+        {
+            ros2forUnity = null;
+            cachedOk = false;
+            runtimeShutdownRequested = true;
+        }
+    }
+
+    private void MarkRuntimeShutdownPendingExecutor()
+    {
+        shutdownRequested = true;
+        runtimeShutdownRequested = true;
+        cachedOk = false;
+        ScheduleShutdownRetry();
+    }
+
+    private void ScheduleShutdownRetry()
+    {
+        SynchronizationContext context = Volatile.Read(ref lifecycleSynchronizationContext);
+        if (context == null || Interlocked.Exchange(ref shutdownDispatchScheduled, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            context.Post(_ =>
+            {
+                Volatile.Write(ref shutdownDispatchScheduled, 0);
+                if (IsLifecycleOwnerThread())
+                {
+                    if (runtimeShutdownRequested)
+                        StopForRosShutdown();
+                    ROS2ForUnity.RetryPendingShutdown();
+                }
+            }, null);
+        }
+        catch
+        {
+            Volatile.Write(ref shutdownDispatchScheduled, 0);
         }
     }
 
     private bool StopExecutor()
     {
-        Thread threadToStop;
-        ManualResetEventSlim stoppedEvent;
+        quitting = true;
+        Thread threadToJoin = Volatile.Read(ref executorThread);
+
+        if (threadToJoin == Thread.CurrentThread)
+        {
+            Debug.LogError(
+                "ROS2UnityComponent cannot stop or dispose from its executor thread.");
+            return false;
+        }
+
+        if (threadToJoin != null)
+        {
+            if (!threadToJoin.Join(TimeSpan.FromSeconds(2)))
+            {
+                Debug.LogWarning("ROS2UnityComponent executor thread did not stop within 2 seconds");
+                return false;
+            }
+        }
+
         lock (mutex)
         {
-            if (!stopping)
+            if (ReferenceEquals(executorThread, threadToJoin))
             {
-                stopping = true;
-                quitting = true;
+                executorThread = null;
+                initialized = false;
+                executorStarted = false;
+                cachedOk = false;
             }
-
-            threadToStop = executorThread;
-            stoppedEvent = executorStopped;
         }
 
-        if (threadToStop == null)
-        {
-            FinalizeExecutorStop(null);
-            return true;
-        }
-
-        if (threadToStop == Thread.CurrentThread)
-        {
-            return false;
-        }
-
-        if (!stoppedEvent.Wait(ExecutorJoinTimeout))
-        {
-            Debug.LogWarning("ROS2UnityComponent executor thread did not stop within 2 seconds");
-            return false;
-        }
-
-        FinalizeExecutorStop(threadToStop);
         return true;
     }
 
-    private void FinalizeExecutorStop(Thread threadToStop)
+    private bool DisposeNodes()
     {
-        lock (liveComponentsMutex)
-        {
-            lock (mutex)
-            {
-                if (threadToStop == null || executorThread == threadToStop)
-                {
-                    executorThread = null;
-                    initialized = false;
-                    stopping = false;
-                }
-            }
-            liveComponents.Remove(this);
-        }
-    }
-
-    internal static bool StopAllExecutorsForRosShutdown()
-    {
-        List<ROS2UnityComponent> snapshot;
-        lock (liveComponentsMutex)
-        {
-            snapshot = new List<ROS2UnityComponent>(liveComponents);
-        }
-
-        bool allStopped = true;
-        foreach (ROS2UnityComponent component in snapshot)
-        {
-            if (component == null)
-            {
-                continue;
-            }
-
-            try
-            {
-                if (!component.StopExecutor())
-                {
-                    allStopped = false;
-                }
-            }
-            catch (Exception e)
-            {
-                allStopped = false;
-                Debug.LogException(e);
-            }
-        }
-        return allStopped;
-    }
-
-    private void DisposeNodes()
-    {
-        List<ROS2Node> nodesToDispose = null;
+        var nodesToDispose = new List<ROS2Node>();
         lock (mutex)
         {
             if (nodes != null)
+                nodesToDispose.AddRange(nodes);
+            foreach (ROS2Node pending in pendingNodeDisposals)
             {
-                nodesToDispose = new List<ROS2Node>(nodes);
-                nodes.Clear();
-                ros2csNodes.Clear();
+                if (!nodesToDispose.Contains(pending))
+                    nodesToDispose.Add(pending);
+            }
+        }
+
+        bool allDisposed = true;
+        foreach (ROS2Node node in nodesToDispose)
+        {
+            var nativeNode = node.NativeNode;
+            bool disposedNode;
+            try
+            {
+                disposedNode = node.TryDispose();
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+                disposedNode = false;
+            }
+
+            if (!disposedNode)
+            {
+                allDisposed = false;
+                continue;
+            }
+
+            lock (mutex)
+            {
+                if (nodes != null)
+                    nodes.Remove(node);
+                if (ros2csNodes != null)
+                    ros2csNodes.Remove(nativeNode);
+                pendingNodeDisposals.Remove(node);
                 collectionVersion++;
             }
         }
 
-        if (nodesToDispose == null)
-        {
-            return;
-        }
-
-        foreach (ROS2Node node in nodesToDispose)
-        {
-            try
-            {
-                node.Dispose();
-            }
-            catch (Exception e)
-            {
-                Debug.LogException(e);
-            }
-        }
+        lock (mutex)
+            return allDisposed && pendingNodeDisposals.Count == 0;
     }
 
     private void Shutdown()
     {
-        lock (mutex)
-        {
-            if (cleanupCompleted)
-            {
-                return;
-            }
-
-            disposed = true;
-            shutdownRequested = true;
-        }
-
-        if (!StopExecutor())
+        EnsureNotExecutorThread();
+        if (Interlocked.CompareExchange(ref shutdownInProgress, 1, 0) != 0)
         {
             return;
         }
 
-        CompleteShutdown();
-    }
-
-    private void CompleteShutdown()
-    {
-        lock (mutex)
+        try
         {
-            if (cleanupCompleted)
+            lock (mutex)
+            {
+                if (disposed)
+                {
+                    return;
+                }
+
+                shutdownRequested = true;
+                executorStarted = false;
+                cachedOk = false;
+            }
+
+            bool executorStopped = StopExecutor();
+            if (!executorStopped)
+            {
+                MarkRuntimeShutdownPendingExecutor();
+                Debug.LogError(
+                    "ROS2UnityComponent executor thread timed out during shutdown; " +
+                    "native ownership remains active until the executor stops.");
+                QuarantineNodesAfterExecutorTimeout();
+                return;
+            }
+
+            if (!DisposeNodes())
+            {
+                MarkRuntimeShutdownPendingExecutor();
+                Debug.LogError(
+                    "ROS2UnityComponent could not dispose every node; native ownership remains active for retry.");
+                return;
+            }
+
+            ROS2ForUnity instance = null;
+            if (!TryDetachRuntimeState(executorStopped, out instance))
             {
                 return;
             }
-            cleanupCompleted = true;
+
+            if (instance != null)
+            {
+                instance.DestroyROS2ForUnity();
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref shutdownInProgress, 0);
+        }
+    }
+
+    private bool TryDetachRuntimeState(bool executorStopped, out ROS2ForUnity instance)
+    {
+        instance = null;
+        if (!executorStopped)
+        {
+            Debug.LogError("ROS2UnityComponent executor is still active; native ownership remains active.");
+            return false;
         }
 
-        DisposeNodes();
-
-        ROS2ForUnity instance = null;
         lock (mutex)
         {
+            if (disposed)
+            {
+                return false;
+            }
+
+            disposed = true;
+            shutdownRequested = true;
+            initialized = false;
+            executorStarted = false;
+            cachedOk = false;
             instance = ros2forUnity;
             ros2forUnity = null;
             executableActions = null;
             executableActionSet = null;
             nodes = null;
             ros2csNodes = null;
-            actionsSnapshot = new Action[0];
-            nodesSnapshot = new List<INode>();
+            actionsSnapshot.Clear();
+            nodesSnapshot.Clear();
+            nodeSnapshotInFlight = false;
+            collectionVersion++;
+            snapshotVersion = -1;
+
         }
 
-        if (instance != null)
+        lock (instancesMutex)
         {
-            instance.DestroyROS2ForUnity();
+            instances.Remove(this);
         }
-        ROS2ForUnity.RetryPendingShutdown();
+
+        return true;
     }
 
     private void ThrowIfDisposed()
     {
-        if (disposed)
+        if (shutdownRequested || disposed)
         {
             throw new ObjectDisposedException(nameof(ROS2UnityComponent));
         }
     }
 
-    /// <summary>
-    /// Unity normal-exit hook; Shutdown() is idempotent and also called from OnDestroy.
-    /// </summary>
+    private bool IsLifecycleOwnerThread()
+    {
+        int ownerThread = Volatile.Read(ref lifecycleOwnerThreadId);
+        return ownerThread != 0
+            && Environment.CurrentManagedThreadId == ownerThread
+            && !ReferenceEquals(Volatile.Read(ref executorThread), Thread.CurrentThread);
+    }
+
+    private void EnsureNotExecutorThread()
+    {
+        Thread thread = Volatile.Read(ref executorThread);
+        int currentThreadId = Environment.CurrentManagedThreadId;
+        int observedOwnerThreadId = Interlocked.CompareExchange(
+            ref lifecycleOwnerThreadId,
+            currentThreadId,
+            0);
+        int ownerThread = observedOwnerThreadId == 0
+            ? currentThreadId
+            : observedOwnerThreadId;
+        if (ownerThread != currentThreadId
+            || (thread != null && ReferenceEquals(thread, Thread.CurrentThread)))
+        {
+            throw new InvalidOperationException(
+                "ROS2UnityComponent lifecycle operations must be requested from the lifecycle owner thread.");
+        }
+    }
+
+    private void QuarantineNodesAfterExecutorTimeout()
+    {
+        if (!Monitor.TryEnter(mutex, TimeSpan.FromMilliseconds(250)))
+        {
+            Debug.LogError("ROS2UnityComponent could not acquire node lock after executor timeout; nodes remain quarantined by the stuck executor.");
+            return;
+        }
+
+        try
+        {
+            cachedOk = false;
+        }
+        finally
+        {
+            Monitor.Exit(mutex);
+        }
+    }
+
+    private void PruneDisposedNodesLocked()
+    {
+        if (nodes == null || ros2csNodes == null)
+        {
+            return;
+        }
+
+        for (int index = nodes.Count - 1; index >= 0; index--)
+        {
+            ROS2Node candidate = nodes[index];
+            if (!candidate.IsDisposed)
+            {
+                continue;
+            }
+
+            nodes.RemoveAt(index);
+            if (index < ros2csNodes.Count && ReferenceEquals(ros2csNodes[index], candidate.NativeNode))
+            {
+                ros2csNodes.RemoveAt(index);
+            }
+            else
+            {
+                ros2csNodes.Remove(candidate.NativeNode);
+            }
+            collectionVersion++;
+        }
+    }
+
     void OnApplicationQuit()
     {
         Shutdown();
     }
 
-    /// <summary>
-    /// Unity object-destruction hook for mid-play destruction and editor domain reload paths.
-    /// </summary>
     void OnDestroy()
     {
+        if (disposed)
+        {
+            return;
+        }
+
         Shutdown();
     }
 }
