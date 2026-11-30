@@ -150,6 +150,12 @@ internal class ROS2ForUnity : IDisposable
         return ros2ForUnityPath.Value;
     }
 
+    internal static void PrewarmUnityMainThreadPaths()
+    {
+        _ = ros2ForUnityPath.Value;
+        _ = pluginPath.Value;
+    }
+
     private static string ComputeRos2ForUnityPath()
     {
         char separator = Path.DirectorySeparatorChar;
@@ -757,10 +763,17 @@ internal class ROS2ForUnity : IDisposable
     {
         lock (initMutex)
         {
-            if (!shutdownInProgress || !isInitialized || shutdownCompletionInProgress)
+            if (!shutdownInProgress || !isInitialized)
             {
                 return;
             }
+
+            if (shutdownCompletionInProgress)
+            {
+                shutdownCompletionPending = true;
+                return;
+            }
+
             shutdownCompletionInProgress = true;
             shutdownCompletionPending = false;
         }
@@ -787,6 +800,7 @@ internal class ROS2ForUnity : IDisposable
             return;
         }
 
+        bool shutdownFailed = false;
         lock (initMutex)
         {
             if (!isInitialized)
@@ -808,23 +822,35 @@ internal class ROS2ForUnity : IDisposable
             catch (Exception e)
             {
                 Debug.LogException(e);
+                shutdownCompletionPending = true;
+                shutdownFailed = true;
             }
             finally
             {
-                isInitialized = false;
-                referenceCount = 0;
-                shutdownInProgress = false;
-                shutdownCompletionPending = false;
+                if (!shutdownFailed)
+                {
+                    isInitialized = false;
+                    referenceCount = 0;
+                    shutdownInProgress = false;
+                    shutdownCompletionPending = false;
+                }
                 shutdownCompletionInProgress = false;
-                Ros2ForUnityNativePluginBootstrap.ResetNativeLibraryRegistration();
-                UnregisterCtrlCHandlerStatic();
+                if (!shutdownFailed)
+                {
+                    Ros2ForUnityNativePluginBootstrap.ResetNativeLibraryRegistration();
+                    UnregisterCtrlCHandlerStatic();
+                }
             }
+        }
+
+        if (shutdownFailed)
+        {
+            Debug.LogError("Ros2 For Unity shutdown remains pending and will be retried.");
         }
     }
 
     internal static void RetryPendingShutdown()
     {
-        bool shouldTry;
         lock (initMutex)
         {
             if (!shutdownInProgress || !isInitialized)
@@ -833,13 +859,9 @@ internal class ROS2ForUnity : IDisposable
             }
 
             shutdownCompletionPending = true;
-            shouldTry = !shutdownCompletionInProgress;
         }
 
-        if (shouldTry)
-        {
-            CompleteShutdownShared();
-        }
+        CompleteShutdownShared();
     }
 
     private static void UnregisterCtrlCHandlerStatic()
