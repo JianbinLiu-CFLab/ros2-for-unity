@@ -572,6 +572,19 @@ internal class ROS2ForUnity : IDisposable
     }
 
     /// <summary>
+    /// Acquires a context reference and invokes registration while holding the lifecycle admission lock.
+    /// </summary>
+    internal static ROS2ForUnity AcquireContextOwner(Action<ROS2ForUnity> onAcquired)
+    {
+        lock (initMutex)
+        {
+            ROS2ForUnity instance = new ROS2ForUnity();
+            onAcquired(instance);
+            return instance;
+        }
+    }
+
+    /// <summary>
     /// Creates or shares the process-wide ROS2cs context and configures runtime paths.
     /// </summary>
     internal ROS2ForUnity()
