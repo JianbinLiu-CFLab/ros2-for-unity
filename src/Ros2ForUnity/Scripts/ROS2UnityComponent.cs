@@ -135,7 +135,6 @@ public class ROS2UnityComponent : MonoBehaviour
                 lifecycleSynchronizationContext = SynchronizationContext.Current;
             }
 
-            ros2forUnity = new ROS2ForUnity();
             runtimeShutdownRequested = false;
             nodes = new List<ROS2Node>();
             ros2csNodes = new List<INode>();
@@ -149,10 +148,14 @@ public class ROS2UnityComponent : MonoBehaviour
                 2,
                 0.0001);
 
-            lock (instancesMutex)
+            ros2forUnity = ROS2ForUnity.AcquireContextOwner(context =>
             {
-                instances.Add(this);
-            }
+                ros2forUnity = context;
+                lock (instancesMutex)
+                {
+                    instances.Add(this);
+                }
+            });
         }
     }
 
