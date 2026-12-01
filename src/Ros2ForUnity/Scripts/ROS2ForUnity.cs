@@ -782,6 +782,7 @@ internal class ROS2ForUnity : IDisposable
 
     private static void CompleteShutdownShared()
     {
+        bool retryRequested = false;
         lock (initMutex)
         {
             if (lifecycleState != LifecycleState.ShuttingDown
@@ -817,9 +818,15 @@ internal class ROS2ForUnity : IDisposable
         {
             lock (initMutex)
             {
+                retryRequested = shutdownCompletionPending;
                 lifecycleState = LifecycleState.ShutdownPending;
-                shutdownCompletionPending = true;
+                shutdownCompletionPending = !retryRequested;
                 shutdownCompletionInProgress = false;
+            }
+
+            if (retryRequested)
+            {
+                CompleteShutdownShared();
             }
             return;
         }
@@ -851,6 +858,7 @@ internal class ROS2ForUnity : IDisposable
             }
             finally
             {
+                retryRequested = shutdownCompletionPending;
                 if (!shutdownFailed)
                 {
                     lifecycleState = LifecycleState.Uninitialized;
@@ -860,6 +868,7 @@ internal class ROS2ForUnity : IDisposable
                 else
                 {
                     lifecycleState = LifecycleState.ShutdownPending;
+                    shutdownCompletionPending = !retryRequested;
                 }
                 shutdownCompletionInProgress = false;
                 if (!shutdownFailed)
@@ -868,6 +877,11 @@ internal class ROS2ForUnity : IDisposable
                     UnregisterCtrlCHandlerStatic();
                 }
             }
+        }
+
+        if (retryRequested)
+        {
+            CompleteShutdownShared();
         }
 
         if (shutdownFailed)
