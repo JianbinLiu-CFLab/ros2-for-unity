@@ -360,6 +360,11 @@ public class ROS2Node : IDisposable
                 "ROS2Node disposal must be requested from its lifecycle owner thread; use TryDispose on that thread.");
         }
 
+        if (disposed)
+        {
+            return;
+        }
+
         NativeReleaseResult result = TryRelease();
         if (result == NativeReleaseResult.RetryableFailure)
         {

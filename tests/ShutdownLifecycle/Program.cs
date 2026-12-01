@@ -330,23 +330,39 @@ internal static class Program
         using var core = new ROS2UnityCore();
         ROS2Node failed = core.CreateNode("release_failure");
         ROS2Node live = core.CreateNode("still_owned");
-        Ros2cs.NodeOutcome = native => ReferenceEquals(native, failed.NativeNode)
+        ROS2Node directlyDisposed = core.CreateNode("direct_dispose_failure");
+        INode failedNative = failed.NativeNode;
+        INode directNative = directlyDisposed.NativeNode;
+        Ros2cs.NodeOutcome = native => ReferenceEquals(native, failedNative) || ReferenceEquals(native, directNative)
             ? NativeReleaseResult.TerminalFailure
             : NativeReleaseResult.Succeeded;
 
+        try
+        {
+            directlyDisposed.Dispose();
+            throw new InvalidOperationException("First Dispose did not report the terminal failure");
+        }
+        catch (InvalidOperationException error) when (ReferenceEquals(error.InnerException, Ros2cs.NodeError))
+        {
+        }
+        directlyDisposed.Dispose();
+        Check(!directlyDisposed.TryDispose() && Ros2cs.RemoveNodeCalls == 1,
+            "Repeated Dispose attempted native release or lost the terminal status");
+
         Check(!core.TryRemoveNode(failed), "Reported terminal node release as successful");
+        failed.Dispose();
         Check(failed.IsDisposed && !failed.TryDispose() && !core.TryRemoveNode(failed),
             "Repeated disposal lost the terminal node outcome");
         var capture = typeof(ROS2UnityCore).GetMethod("CaptureSnapshot",
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
         var snapshot = (ROS2ExecutorSnapshot)capture.Invoke(core, null);
-        Check(!snapshot.Nodes.Contains(failed.NativeNode) && snapshot.Nodes.Contains(live.NativeNode),
+        Check(!snapshot.Nodes.Contains(failedNative) && !snapshot.Nodes.Contains(directNative) && snapshot.Nodes.Contains(live.NativeNode),
             "Executor snapshot retained the terminal node or lost the live node");
 
         int shutdownCalls = Ros2cs.ShutdownCalls;
         int resetCalls = Ros2ForUnityNativePluginBootstrap.ResetCalls;
         core.Dispose();
-        Check(Ros2cs.RemoveNodeCalls == 2 && Ros2cs.ShutdownCalls == shutdownCalls + 1,
+        Check(Ros2cs.RemoveNodeCalls == 3 && Ros2cs.ShutdownCalls == shutdownCalls + 1,
             "Teardown retried the terminal node or failed to release remaining resources");
         Check(Ros2ForUnityNativePluginBootstrap.ResetCalls == resetCalls, "Context success erased a terminal node failure");
         RejectContextInit("shutdown failed");
