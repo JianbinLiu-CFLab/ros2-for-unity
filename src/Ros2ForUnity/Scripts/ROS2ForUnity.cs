@@ -721,7 +721,7 @@ internal class ROS2ForUnity : IDisposable
     /// </summary>
     internal void DestroyROS2ForUnity()
     {
-        bool shouldShutdown = false;
+        bool shouldNotify = false;
         lock (initMutex)
         {
             if (!ownsReference)
@@ -735,13 +735,18 @@ internal class ROS2ForUnity : IDisposable
                 referenceCount--;
             }
 
-            if (referenceCount == 0)
+            if (lifecycleState == LifecycleState.ShuttingDown
+                || lifecycleState == LifecycleState.ShutdownPending)
             {
-                shouldShutdown = TryBeginShutdownLocked();
+                shouldNotify = true;
+            }
+            else if (referenceCount == 0)
+            {
+                shouldNotify = TryBeginShutdownLocked();
             }
         }
 
-        if (shouldShutdown)
+        if (shouldNotify)
         {
             RetryPendingShutdown();
         }

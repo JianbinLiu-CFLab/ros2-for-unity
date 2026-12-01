@@ -27,6 +27,7 @@ internal static class Program
                 WaitsForNotification,
                 ConsumesNotificationDuringAttempt,
                 SchedulesNotificationAtBudgetLimit,
+                LastOwnerReleaseCompletesPendingShutdown,
                 NativeFailureBlocksFurtherShutdownAndInit
             })
             {
@@ -126,6 +127,39 @@ internal static class Program
         }
     }
 
+    private static void LastOwnerReleaseCompletesPendingShutdown()
+    {
+        SynchronizationContext previousContext = SynchronizationContext.Current;
+        Func<bool> previousStopAll = ROS2UnityComponent.StopAll;
+        SynchronizationContext.SetSynchronizationContext(null);
+        ROS2UnityComponent.StopAll = ROS2UnityCore.StopAllExecutorsForRosShutdown;
+        try
+        {
+            using var owner = new ROS2UnityCore();
+            int shutdownCalls = Ros2cs.ShutdownCalls;
+
+            Check(Task.Run(UnityEditor.EditorApplication.ExitPlayMode).Wait(TimeSpan.FromSeconds(5)),
+                "Global shutdown did not return from the non-owner thread");
+            Check(!owner.Ok() && Ros2cs.Ok() && Ros2cs.ShutdownCalls == shutdownCalls,
+                "Global shutdown was not left pending with the Core registered");
+
+            owner.Dispose();
+            Check(!Ros2cs.Ok() && Ros2cs.ShutdownCalls == shutdownCalls + 1,
+                "Last Core release did not complete native shutdown exactly once");
+
+            owner.Dispose();
+            Check(Ros2cs.ShutdownCalls == shutdownCalls + 1, "Repeated Core release called native shutdown again");
+
+            using var next = new ROS2UnityCore();
+            Check(next.Ok(), "Core could not start again after the pending shutdown completed");
+        }
+        finally
+        {
+            ROS2UnityComponent.StopAll = previousStopAll;
+            SynchronizationContext.SetSynchronizationContext(previousContext);
+        }
+    }
+
     private static void NativeFailureBlocksFurtherShutdownAndInit()
     {
         using var owner = new ROS2ForUnity();
@@ -139,13 +173,14 @@ internal static class Program
             throw failure;
         };
 
-        owner.Dispose();
+        UnityEditor.EditorApplication.ExitPlayMode();
         Check(Ros2cs.ShutdownCalls == shutdownCalls + 1, "Retried native shutdown immediately");
         Check(ReferenceEquals(UnityEngine.Debug.LastException, failure), "The native failure diagnostic was lost");
 
+        owner.Dispose();
         ROS2ForUnity.RetryPendingShutdown();
         ROS2ForUnity.RetryPendingShutdown();
-        Check(Ros2cs.ShutdownCalls == shutdownCalls + 1, "A later notification retried native shutdown");
+        Check(Ros2cs.ShutdownCalls == shutdownCalls + 1, "Owner release or a later notification retried native shutdown");
         Check(Ros2ForUnityNativePluginBootstrap.ResetCalls == resetCalls, "Unsealed registration after failed native shutdown");
         Check(!owner.Ok(), "The failed context is still reported as operational");
 

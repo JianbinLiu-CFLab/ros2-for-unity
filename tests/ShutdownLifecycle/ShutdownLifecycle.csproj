@@ -6,5 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/Ros2ForUnity/Scripts/ROS2ForUnity.cs" Link="ROS2ForUnity.cs" />
+    <Compile Include="../../src/Ros2ForUnity/Scripts/ROS2UnityCore.cs" Link="ROS2UnityCore.cs" />
+    <Compile Include="../../src/Ros2ForUnity/Scripts/ROS2ExecutorLifecycle.cs" Link="ROS2ExecutorLifecycle.cs" />
   </ItemGroup>
 </Project>

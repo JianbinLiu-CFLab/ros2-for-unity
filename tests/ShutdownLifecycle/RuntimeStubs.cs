@@ -8,6 +8,19 @@ namespace ROS2
         internal static bool StopAllExecutorsForRosShutdown() => StopAll();
     }
 
+    internal interface INode { }
+
+    public class ROS2Node
+    {
+        internal readonly string name;
+        internal object spinGate;
+
+        internal ROS2Node(string name) => this.name = name;
+        internal INode NativeNode => throw new NotSupportedException();
+        internal bool IsDisposed => throw new NotSupportedException();
+        internal bool TryDispose() => throw new NotSupportedException();
+    }
+
     internal static class Ros2cs
     {
         private static bool initialized;
@@ -17,6 +30,7 @@ namespace ROS2
         internal static void Init() => initialized = true;
         internal static bool Ok() => initialized;
         internal static string GetRMWImplementation() => "test";
+        internal static void SpinOnce(System.Collections.Generic.List<INode> nodes, double timeout) => throw new NotSupportedException();
 
         internal static void Shutdown()
         {
@@ -84,7 +98,9 @@ namespace UnityEditor
     internal static class EditorApplication
     {
         internal static bool isPlaying { get; set; }
-        internal static event Action<PlayModeStateChange> playModeStateChanged { add { } remove { } }
+        internal static event Action<PlayModeStateChange> playModeStateChanged;
         internal static event Action quitting { add { } remove { } }
+
+        internal static void ExitPlayMode() => playModeStateChanged?.Invoke(PlayModeStateChange.ExitingPlayMode);
     }
 }
