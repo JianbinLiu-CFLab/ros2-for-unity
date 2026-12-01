@@ -417,11 +417,14 @@ internal class ROS2ForUnity : IDisposable
             FailIntegrity(errMessage);
         }
 
-        if (IsStandalone() && !string.IsNullOrEmpty(ros2SourcedCodename)
-            && (ros2SourcedCodename != configuredStandaloneRosDistro || ros2SourcedCodename != ros2FromRos4UMetadata))
+        if (IsStandalone() && !string.IsNullOrEmpty(ros2SourcedCodename))
         {
-            string errMessage = "You should not source ROS2 in 'ros2-for-unity' standalone build.";
-            FailIntegrity(errMessage);
+            string expectedStandaloneDistro = configuredStandaloneRosDistro ?? ros2FromRos4UMetadata;
+            if (!string.Equals(ros2SourcedCodename, expectedStandaloneDistro, StringComparison.OrdinalIgnoreCase))
+            {
+                string errMessage = "You should not source ROS2 in 'ros2-for-unity' standalone build.";
+                FailIntegrity(errMessage);
+            }
         }
     }
 
