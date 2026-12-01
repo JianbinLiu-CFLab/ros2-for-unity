@@ -235,6 +235,7 @@ public class ROS2UnityComponent : MonoBehaviour
         TryRemoveNode(node, false);
     }
 
+    /// <returns>True if removed from execution or accepted for deferred release, false if removal failed.</returns>
     public bool TryRemoveNode(ROS2Node node, bool dispose = true)
     {
         if (dispose)

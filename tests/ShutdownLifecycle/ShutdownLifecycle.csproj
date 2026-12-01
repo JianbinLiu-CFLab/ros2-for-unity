@@ -4,6 +4,12 @@
     <TargetFramework>net10.0</TargetFramework>
     <DefineConstants>UNITY_EDITOR;ENABLE_MONO</DefineConstants>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(TestUnityComponent)' == 'true'">
+    <DefineConstants>$(DefineConstants);TEST_UNITY_COMPONENT</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TestUnityComponent)' == 'true'">
+    <Compile Include="../../src/Ros2ForUnity/Scripts/ROS2UnityComponent.cs" Link="ROS2UnityComponent.cs" />
+  </ItemGroup>
   <ItemGroup>
     <Compile Include="../../src/Ros2ForUnity/Scripts/ROS2ForUnity.cs" Link="ROS2ForUnity.cs" />
     <Compile Include="../../src/Ros2ForUnity/Scripts/ROS2UnityCore.cs" Link="ROS2UnityCore.cs" />

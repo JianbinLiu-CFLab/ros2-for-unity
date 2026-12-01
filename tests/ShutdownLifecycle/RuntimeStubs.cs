@@ -2,11 +2,17 @@ using System;
 
 namespace ROS2
 {
-    internal static class ROS2UnityComponent
+    internal static class ShutdownTestHooks
     {
         internal static Func<bool> StopAll = () => true;
-        internal static bool StopAllExecutorsForRosShutdown() => StopAll();
     }
+
+#if !TEST_UNITY_COMPONENT
+    internal static class ROS2UnityComponent
+    {
+        internal static bool StopAllExecutorsForRosShutdown() => ShutdownTestHooks.StopAll();
+    }
+#endif
 
     internal interface INode
     {
@@ -153,6 +159,11 @@ namespace ROS2
 
 namespace UnityEngine
 {
+#if TEST_UNITY_COMPONENT
+    public class MonoBehaviour { }
+    internal sealed class DefaultExecutionOrderAttribute(int order) : Attribute { }
+    internal sealed class DisallowMultipleComponentAttribute : Attribute { }
+#endif
     internal enum RuntimePlatform { LinuxEditor, LinuxPlayer, WindowsEditor, WindowsPlayer }
 
     internal static class Application

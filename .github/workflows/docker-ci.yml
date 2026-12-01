@@ -32,6 +32,7 @@ jobs:
           for scenario in retry-recovery retry-terminal init-rollback node-terminal; do
             dotnet run --project "$project" --configuration Release --no-build -- "$scenario"
           done
+          dotnet run --project "$project" --configuration Release -p:TestUnityComponent=true
 
       - name: Build Docker image
         run: ./build_image.sh
