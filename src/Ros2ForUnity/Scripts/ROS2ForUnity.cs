@@ -23,6 +23,7 @@ using System;
 using System.IO;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Threading;
 using UnityEngine;
 #if UNITY_EDITOR
 using UnityEditor;
@@ -43,9 +44,11 @@ internal class ROS2ForUnity : IDisposable
         Uninitialized,
         Initialized,
         ShuttingDown,
-        ShutdownPending
+        ShutdownPending,
+        ShutdownFailed
     }
 
+    private const int ShutdownAttemptsPerBatch = 2;
     private static readonly object initMutex = new object();
     private static LifecycleState lifecycleState = LifecycleState.Uninitialized;
     private static bool shutdownCompletionInProgress = false;
@@ -597,6 +600,11 @@ internal class ROS2ForUnity : IDisposable
                 throw new InvalidOperationException("Ros2 For Unity is shutting down and cannot create a new context reference.");
             }
 
+            if (lifecycleState == LifecycleState.ShutdownFailed)
+            {
+                throw new InvalidOperationException("Ros2 For Unity shutdown failed and cannot create a new context reference.");
+            }
+
             if (lifecycleState == LifecycleState.Initialized)
             {
                 referenceCount++;
@@ -765,7 +773,8 @@ internal class ROS2ForUnity : IDisposable
     private static bool TryBeginShutdownLocked()
     {
         if (lifecycleState == LifecycleState.ShuttingDown
-            || lifecycleState == LifecycleState.ShutdownPending)
+            || lifecycleState == LifecycleState.ShutdownPending
+            || lifecycleState == LifecycleState.ShutdownFailed)
         {
             return false;
         }
@@ -782,12 +791,76 @@ internal class ROS2ForUnity : IDisposable
 
     private static void CompleteShutdownShared()
     {
-        CompleteShutdownShared(true);
+        for (int attempt = 0; attempt < ShutdownAttemptsPerBatch; attempt++)
+        {
+            lock (initMutex)
+            {
+                lifecycleState = LifecycleState.ShuttingDown;
+                shutdownCompletionPending = false;
+            }
+
+            // Executor stops happen outside initMutex. Tick() calls Ok(), which also takes initMutex.
+            bool executorsStopped;
+            try
+            {
+                executorsStopped = ROS2UnityComponent.StopAllExecutorsForRosShutdown();
+            }
+            catch (Exception e)
+            {
+                executorsStopped = false;
+                Debug.LogException(e);
+            }
+
+            lock (initMutex)
+            {
+                if (executorsStopped)
+                {
+                    CompleteNativeShutdownLocked();
+                    return;
+                }
+
+                lifecycleState = LifecycleState.ShutdownPending;
+                if (!shutdownCompletionPending)
+                {
+                    shutdownCompletionInProgress = false;
+                    return;
+                }
+            }
+        }
+
+        ThreadPool.QueueUserWorkItem(_ => CompleteShutdownShared());
     }
 
-    private static void CompleteShutdownShared(bool allowExecutorFollowup)
+    private static void CompleteNativeShutdownLocked()
     {
-        bool retryRequested = false;
+        Debug.Log("Shutting down Ros2 For Unity");
+        try
+        {
+#if UNITY_EDITOR
+            UnregisterEditorHandlers();
+#endif
+            Ros2cs.Shutdown();
+        }
+        catch (Exception e)
+        {
+            lifecycleState = LifecycleState.ShutdownFailed;
+            Debug.LogException(e);
+            return;
+        }
+        finally
+        {
+            shutdownCompletionPending = false;
+            shutdownCompletionInProgress = false;
+        }
+
+        lifecycleState = LifecycleState.Uninitialized;
+        referenceCount = 0;
+        Ros2ForUnityNativePluginBootstrap.ResetNativeLibraryRegistration();
+        UnregisterCtrlCHandlerStatic();
+    }
+
+    internal static void RetryPendingShutdown()
+    {
         lock (initMutex)
         {
             if (lifecycleState != LifecycleState.ShuttingDown
@@ -802,108 +875,7 @@ internal class ROS2ForUnity : IDisposable
                 return;
             }
 
-            lifecycleState = LifecycleState.ShuttingDown;
             shutdownCompletionInProgress = true;
-            shutdownCompletionPending = false;
-        }
-
-        // Executor stops happen outside initMutex. Tick() calls Ok(), which also takes initMutex.
-        bool executorsStopped;
-        try
-        {
-            executorsStopped = ROS2UnityComponent.StopAllExecutorsForRosShutdown();
-        }
-        catch (Exception e)
-        {
-            executorsStopped = false;
-            Debug.LogException(e);
-        }
-
-        if (!executorsStopped)
-        {
-            lock (initMutex)
-            {
-                bool notificationReceived = shutdownCompletionPending;
-                retryRequested = notificationReceived && allowExecutorFollowup;
-                lifecycleState = LifecycleState.ShutdownPending;
-                shutdownCompletionPending = notificationReceived && !retryRequested;
-                shutdownCompletionInProgress = false;
-            }
-
-            if (retryRequested)
-            {
-                // Consume one completion notification and allow one additional executor-stop attempt.
-                CompleteShutdownShared(false);
-            }
-            return;
-        }
-
-        bool shutdownFailed = false;
-        lock (initMutex)
-        {
-            if (lifecycleState == LifecycleState.Uninitialized)
-            {
-                referenceCount = 0;
-                shutdownCompletionPending = false;
-                shutdownCompletionInProgress = false;
-                return;
-            }
-
-            Debug.Log("Shutting down Ros2 For Unity");
-            try
-            {
-#if UNITY_EDITOR
-                UnregisterEditorHandlers();
-#endif
-                Ros2cs.Shutdown();
-            }
-            catch (Exception e)
-            {
-                Debug.LogException(e);
-                shutdownFailed = true;
-            }
-            finally
-            {
-                bool notificationReceived = shutdownCompletionPending;
-                if (!shutdownFailed)
-                {
-                    lifecycleState = LifecycleState.Uninitialized;
-                    referenceCount = 0;
-                    shutdownCompletionPending = false;
-                }
-                else
-                {
-                    // Native cleanup failure is terminal for this attempt. Preserve only a
-                    // real concurrent completion notification for a later explicit retry.
-                    lifecycleState = LifecycleState.ShutdownPending;
-                    shutdownCompletionPending = notificationReceived;
-                }
-                shutdownCompletionInProgress = false;
-                if (!shutdownFailed)
-                {
-                    Ros2ForUnityNativePluginBootstrap.ResetNativeLibraryRegistration();
-                    UnregisterCtrlCHandlerStatic();
-                }
-            }
-        }
-
-        if (shutdownFailed)
-        {
-            Debug.LogError("Ros2 For Unity shutdown remains pending and requires a later retry.");
-        }
-    }
-
-    internal static void RetryPendingShutdown()
-    {
-        lock (initMutex)
-        {
-            if (lifecycleState != LifecycleState.ShuttingDown
-                && lifecycleState != LifecycleState.ShutdownPending)
-            {
-                return;
-            }
-
-            shutdownCompletionPending = true;
         }
 
         CompleteShutdownShared();
