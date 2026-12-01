@@ -233,6 +233,10 @@ otherwise
         Debug.Log("Got answer " + asyncTask.Result.Sum);
     }
     ```
+### Native shutdown
+
+R2FU follows ros2cs in allowing initialization after a terminal Node release failure when the native Context shuts down successfully. The Node errors are available through ROS2UnityCore.LastContextShutdownResult and ROS2UnityCore.LastContextShutdownError until the next successful initialization. R2FU is stricter after a terminal native Context shutdown failure. It blocks initialization until the process restarts or the Unity Editor scripting domain reloads.
+
 ### Examples
 
 1. Create a top-level object containing `ROS2UnityComponent.cs`. This is the central `Monobehavior` for `Ros2ForUnity` that manages all the nodes. Refer to class documentation for details.

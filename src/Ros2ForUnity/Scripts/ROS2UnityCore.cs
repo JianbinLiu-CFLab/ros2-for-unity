@@ -508,6 +508,12 @@ namespace ROS2
             return true;
         }
 
+        /// <summary>Gets the last shutdown outcome, including Node release failures. Successful Init resets it to AlreadyReleased.</summary>
+        public static NativeReleaseResult LastContextShutdownResult => ROS2ForUnity.LastContextShutdownResult;
+
+        /// <summary>Gets the last shutdown error, including any Node release errors. Successful Init clears it.</summary>
+        public static Exception LastContextShutdownError => ROS2ForUnity.LastContextShutdownError;
+
         /// <summary>Schedules another bounded retry of pending native Context shutdown.</summary>
         /// <returns>True when a retry was scheduled.</returns>
         public static bool RetryPendingContextShutdown()

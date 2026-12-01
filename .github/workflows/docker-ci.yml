@@ -29,7 +29,7 @@ jobs:
         run: |
           project=tests/ShutdownLifecycle/ShutdownLifecycle.csproj
           dotnet run --project "$project" --configuration Release
-          for scenario in retry-recovery retry-terminal init-rollback node-terminal; do
+          for scenario in retry-recovery retry-terminal init-rollback node-terminal node-next-generation; do
             dotnet run --project "$project" --configuration Release --no-build -- "$scenario"
           done
           dotnet run --project "$project" --configuration Release -p:TestUnityComponent=true
