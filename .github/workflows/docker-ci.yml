@@ -24,6 +24,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Test global shutdown lifecycle
+        working-directory: .
+        run: dotnet run --project tests/ShutdownLifecycle/ShutdownLifecycle.csproj --configuration Release
+
       - name: Build Docker image
         run: ./build_image.sh
 

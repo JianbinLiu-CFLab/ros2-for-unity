@@ -75,10 +75,9 @@ namespace ROS2
         {
             lifecycleOwnerThreadId = Environment.CurrentManagedThreadId;
             lifecycleSynchronizationContext = SynchronizationContext.Current;
-ROS2ForUnity.PrewarmUnityMainThreadPaths();
+            ROS2ForUnity.PrewarmUnityMainThreadPaths();
             lock (mutex)
             {
-                ros2forUnity = new ROS2ForUnity();
                 nodes = new List<ROS2Node>();
                 ros2csNodes = new List<INode>();
                 executableActions = new List<Action>();
@@ -92,14 +91,29 @@ ROS2ForUnity.PrewarmUnityMainThreadPaths();
                     0.0001);
             }
 
-            lock (instancesMutex)
-            {
-                instances.Add(this);
-            }
-
             try
             {
-                executor.Start();
+                ros2forUnity = ROS2ForUnity.AcquireContextOwner(context =>
+                {
+                    ros2forUnity = context;
+                    lock (instancesMutex)
+                    {
+                        instances.Add(this);
+                    }
+
+                    try
+                    {
+                        executor.Start();
+                    }
+                    catch
+                    {
+                        lock (instancesMutex)
+                        {
+                            instances.Remove(this);
+                        }
+                        throw;
+                    }
+                });
             }
             catch
             {

@@ -12,3 +12,5 @@ src/ros2cs
 **/metadata*.xml
 src/Ros2ForUnity/Plugins
 !src/Ros2ForUnity/Plugins/.gitkeep
+/tests/ShutdownLifecycle/bin/
+/tests/ShutdownLifecycle/obj/
