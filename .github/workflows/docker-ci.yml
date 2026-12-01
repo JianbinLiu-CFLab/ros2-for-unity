@@ -26,7 +26,12 @@ jobs:
 
       - name: Test global shutdown lifecycle
         working-directory: .
-        run: dotnet run --project tests/ShutdownLifecycle/ShutdownLifecycle.csproj --configuration Release
+        run: |
+          project=tests/ShutdownLifecycle/ShutdownLifecycle.csproj
+          dotnet run --project "$project" --configuration Release
+          for scenario in retry-recovery retry-terminal init-rollback node-terminal; do
+            dotnet run --project "$project" --configuration Release --no-build -- "$scenario"
+          done
 
       - name: Build Docker image
         run: ./build_image.sh

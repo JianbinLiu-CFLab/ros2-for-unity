@@ -32,7 +32,6 @@ namespace ROS2
 /// </summary>
 public class ROS2Node : IDisposable
 {
-    // R2FU lifecycle hardening keeps native ownership when deterministic disposal fails so shutdown can retry.
     private const string DefaultNodeName = "unity_ros2_node"; // Fallback only; callers creating multiple nodes should pass unique names.
 
     internal INode node;
@@ -53,6 +52,7 @@ public class ROS2Node : IDisposable
     private readonly int ownerThreadId;
     private volatile bool disposed;
     private bool disposing;
+    private Exception releaseFailure;
 
     /// <summary>
     /// Returns whether this facade has disposed its underlying ros2cs node.
@@ -64,6 +64,17 @@ public class ROS2Node : IDisposable
             lock (mutex)
             {
                 return disposed;
+            }
+        }
+    }
+
+    internal bool IsReleasedSuccessfully
+    {
+        get
+        {
+            lock (mutex)
+            {
+                return disposed && releaseFailure == null;
             }
         }
     }
@@ -257,28 +268,24 @@ public class ROS2Node : IDisposable
     /// </summary>
     public bool TryDispose()
     {
+        NativeReleaseResult result = TryRelease();
+        return result == NativeReleaseResult.Succeeded || result == NativeReleaseResult.AlreadyReleased;
+    }
+
+    internal NativeReleaseResult TryRelease()
+    {
         if (Environment.CurrentManagedThreadId != ownerThreadId)
-            return false;
+            return NativeReleaseResult.RetryableFailure;
 
         INode nodeToDispose;
         ROS2Clock clockToDispose;
         lock (mutex)
         {
             if (disposed)
-            {
-                return true;
-            }
+                return releaseFailure == null ? NativeReleaseResult.AlreadyReleased : NativeReleaseResult.TerminalFailure;
 
             if (disposing)
-            {
-                return false;
-            }
-
-            if (node == null && clock == null)
-            {
-                disposed = true;
-                return true;
-            }
+                return NativeReleaseResult.RetryableFailure;
 
             disposing = true;
             nodeToDispose = node;
@@ -287,72 +294,62 @@ public class ROS2Node : IDisposable
 
         try
         {
-            if (nodeToDispose != null)
+            NativeReleaseResult result = NativeReleaseResult.Succeeded;
+            Exception error = null;
+            try
             {
-                if (!Ros2cs.Ok())
-                {
-                    lock (mutex)
+                if (nodeToDispose != null && !WithSpinGate(() =>
                     {
-                        disposing = false;
-                    }
-                    return false;
-                }
-
-                if (!WithSpinGate(() =>
-                    {
-                        Ros2cs.RemoveNode(nodeToDispose);
+                        result = Ros2cs.TryRemoveNode(nodeToDispose, out error);
                         return true;
                     }))
                 {
-                    lock (mutex)
-                    {
-                        disposing = false;
-                    }
-                    return false;
+                    return NativeReleaseResult.RetryableFailure;
                 }
             }
+            catch (Exception exception)
+            {
+                result = NativeReleaseResult.TerminalFailure;
+                error = exception;
+            }
+
+            if (result == NativeReleaseResult.RetryableFailure)
+            {
+                return result;
+            }
+
+            try
+            {
+                clockToDispose?.Dispose();
+            }
+            catch (Exception exception)
+            {
+                result = NativeReleaseResult.TerminalFailure;
+                error = error == null ? exception : new AggregateException(error, exception);
+            }
+
+            if (result == NativeReleaseResult.TerminalFailure)
+            {
+                error = error ?? new InvalidOperationException("Native release failed for ROS2 node '" + name + "'.");
+                ROS2ForUnity.RecordTerminalNodeRelease(error);
+            }
+
+            lock (mutex)
+            {
+                node = null;
+                clock = null;
+                releaseFailure = error;
+                disposed = true;
+            }
+            return result;
         }
-        catch (Exception exception)
+        finally
         {
-            Debug.LogWarning("Failed to remove ROS2 node '" + name + "' during dispose: " + exception.Message);
             lock (mutex)
             {
                 disposing = false;
             }
-            return false;
         }
-
-        lock (mutex)
-        {
-            if (ReferenceEquals(node, nodeToDispose))
-                node = null;
-        }
-
-        if (clockToDispose != null)
-        {
-            try
-            {
-                clockToDispose.Dispose();
-            }
-            catch (Exception exception)
-            {
-                Debug.LogWarning("Failed to dispose ROS2 clock for node '" + name + "': " + exception.Message);
-                lock (mutex)
-                {
-                    disposing = false;
-                }
-                return false;
-            }
-        }
-
-        lock (mutex)
-        {
-            if (ReferenceEquals(clock, clockToDispose))
-                clock = null;
-            disposing = false;
-            disposed = true;
-        }
-        return true;
     }
 
     public void Dispose()
@@ -363,10 +360,15 @@ public class ROS2Node : IDisposable
                 "ROS2Node disposal must be requested from its lifecycle owner thread; use TryDispose on that thread.");
         }
 
-        if (!TryDispose())
+        NativeReleaseResult result = TryRelease();
+        if (result == NativeReleaseResult.RetryableFailure)
         {
             throw new InvalidOperationException(
-                "ROS2Node disposal did not complete; the native node remains owned for retry.");
+                "ROS2Node disposal remains pending and can be retried on its lifecycle owner thread.");
+        }
+        if (result == NativeReleaseResult.TerminalFailure)
+        {
+            throw new InvalidOperationException("ROS2Node disposal failed.", releaseFailure);
         }
     }
 

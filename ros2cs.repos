@@ -20,9 +20,10 @@
 # - Updated the pin to the ros2cs v0.8.0 release tag target.
 # - Updated the pin to include NativeLibraryHandle Unity shutdown hardening.
 # - Updated the pin to the merged ros2cs PR #41 baseline, including PR #40 ready-only wait-set dispatch and PR #41 batched readiness compaction.
+# - Updated the pin to the merged ros2cs PR #42 native release contract.
 #
 repositories:
   src/ros2cs/:
     type: git
     url:     https://github.com/JianbinLiu-CFLab/ros2cs.git
-    version: d74d158228abff41b60f4c66669a0d066355681f
+    version: ac6ba7a31531a470c68e376aeef2beae2c2fb75b

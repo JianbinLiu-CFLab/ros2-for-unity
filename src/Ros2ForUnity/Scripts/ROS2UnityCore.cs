@@ -237,7 +237,7 @@ namespace ROS2
                 nativeIndex = ros2csNodes.IndexOf(node.NativeNode);
                 if (nodeIndex < 0 && nativeIndex < 0)
                 {
-                    return node.IsDisposed;
+                    return node.IsReleasedSuccessfully;
                 }
 
                 nodes.Remove(node);
@@ -250,9 +250,10 @@ namespace ROS2
                 return true;
             }
 
-            if (node.TryDispose())
+            NativeReleaseResult result = node.TryRelease();
+            if (result != NativeReleaseResult.RetryableFailure)
             {
-                return true;
+                return result != NativeReleaseResult.TerminalFailure;
             }
 
             lock (mutex)
@@ -507,6 +508,13 @@ namespace ROS2
             return true;
         }
 
+        /// <summary>Schedules another bounded retry of pending native Context shutdown.</summary>
+        /// <returns>True when a retry was scheduled.</returns>
+        public static bool RetryPendingContextShutdown()
+        {
+            return ROS2ForUnity.RetryPendingNativeShutdown();
+        }
+
         public void DestroyNow()
         {
             Dispose();
@@ -644,18 +652,18 @@ namespace ROS2
             foreach (ROS2Node node in nodesToDispose)
             {
                 var nativeNode = node.NativeNode;
-                bool disposedNode;
+                NativeReleaseResult result;
                 try
                 {
-                    disposedNode = node.TryDispose();
+                    result = node.TryRelease();
                 }
                 catch (Exception e)
                 {
                     Debug.LogException(e);
-                    disposedNode = false;
+                    result = NativeReleaseResult.RetryableFailure;
                 }
 
-                if (!disposedNode)
+                if (result == NativeReleaseResult.RetryableFailure)
                 {
                     allDisposed = false;
                     continue;

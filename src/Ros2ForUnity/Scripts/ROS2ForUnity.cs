@@ -45,15 +45,19 @@ internal class ROS2ForUnity : IDisposable
         Initialized,
         ShuttingDown,
         ShutdownPending,
+        NativeShutdownPending,
         ShutdownFailed
     }
 
     private const int ShutdownAttemptsPerBatch = 2;
+    private const int NativeShutdownAttemptsPerBatch = 3;
     private static readonly object initMutex = new object();
     private static LifecycleState lifecycleState = LifecycleState.Uninitialized;
     private static bool shutdownCompletionInProgress = false;
     private static bool shutdownCompletionPending = false;
     private static int referenceCount = 0;
+    private static bool nodeReleaseFailed;
+    private static string configuredStandaloneRosDistro;
     // Prevents repeatedly prepending the plugin path across multiple ROS2ForUnity instances.
     private static bool pathConfigured = false;
     private static string ros2ForUnityAssetFolderName = "Ros2ForUnity";
@@ -323,6 +327,7 @@ internal class ROS2ForUnity : IDisposable
         if (String.IsNullOrEmpty(Environment.GetEnvironmentVariable("ROS_DISTRO")))
         {
             SetProcessEnvironmentVariable("ROS_DISTRO", ros2Codename);
+            configuredStandaloneRosDistro = ros2Codename;
         }
     }
 
@@ -412,7 +417,9 @@ internal class ROS2ForUnity : IDisposable
             FailIntegrity(errMessage);
         }
 
-        if (IsStandalone() && !string.IsNullOrEmpty(ros2SourcedCodename)) {
+        if (IsStandalone() && !string.IsNullOrEmpty(ros2SourcedCodename)
+            && (ros2SourcedCodename != configuredStandaloneRosDistro || ros2SourcedCodename != ros2FromRos4UMetadata))
+        {
             string errMessage = "You should not source ROS2 in 'ros2-for-unity' standalone build.";
             FailIntegrity(errMessage);
         }
@@ -595,7 +602,8 @@ internal class ROS2ForUnity : IDisposable
         lock (initMutex)
         {
             if (lifecycleState == LifecycleState.ShuttingDown
-                || lifecycleState == LifecycleState.ShutdownPending)
+                || lifecycleState == LifecycleState.ShutdownPending
+                || lifecycleState == LifecycleState.NativeShutdownPending)
             {
                 throw new InvalidOperationException("Ros2 For Unity is shutting down and cannot create a new context reference.");
             }
@@ -674,19 +682,14 @@ internal class ROS2ForUnity : IDisposable
             }
             catch
             {
-                UnregisterCtrlCHandlerStatic();
                 if (ros2csInitialized)
                 {
-                    try
-                    {
-                        Ros2cs.Shutdown();
-                    }
-                    catch (Exception shutdownException)
-                    {
-                        Debug.LogException(shutdownException);
-                    }
+                    CompleteNativeShutdownLocked();
                 }
-                Ros2ForUnityNativePluginBootstrap.ResetNativeLibraryRegistration();
+                else
+                {
+                    Ros2ForUnityNativePluginBootstrap.ResetNativeLibraryRegistration();
+                }
                 throw;
             }
         }
@@ -763,6 +766,11 @@ internal class ROS2ForUnity : IDisposable
 
     private static void ShutdownShared()
     {
+        if (RetryPendingNativeShutdown())
+        {
+            return;
+        }
+
         bool shouldShutdown = false;
         lock (initMutex)
         {
@@ -779,6 +787,7 @@ internal class ROS2ForUnity : IDisposable
     {
         if (lifecycleState == LifecycleState.ShuttingDown
             || lifecycleState == LifecycleState.ShutdownPending
+            || lifecycleState == LifecycleState.NativeShutdownPending
             || lifecycleState == LifecycleState.ShutdownFailed)
         {
             return false;
@@ -838,30 +847,96 @@ internal class ROS2ForUnity : IDisposable
 
     private static void CompleteNativeShutdownLocked()
     {
-        Debug.Log("Shutting down Ros2 For Unity");
+        lifecycleState = LifecycleState.NativeShutdownPending;
+        shutdownCompletionPending = false;
+        shutdownCompletionInProgress = true;
+        if (TryReleaseNativeContextLocked() == NativeReleaseResult.RetryableFailure)
+        {
+            QueueNativeShutdownRetriesLocked(NativeShutdownAttemptsPerBatch - 1);
+        }
+    }
+
+    private static bool QueueNativeShutdownRetriesLocked(int attempts)
+    {
+        shutdownCompletionInProgress = ThreadPool.QueueUserWorkItem(_ =>
+        {
+            lock (initMutex)
+            {
+                for (int attempt = 0; attempt < attempts; attempt++)
+                {
+                    if (TryReleaseNativeContextLocked() != NativeReleaseResult.RetryableFailure)
+                    {
+                        return;
+                    }
+                }
+                shutdownCompletionInProgress = false;
+            }
+        });
+        return shutdownCompletionInProgress;
+    }
+
+    internal static bool RetryPendingNativeShutdown()
+    {
+        lock (initMutex)
+        {
+            return lifecycleState == LifecycleState.NativeShutdownPending
+                && !shutdownCompletionInProgress
+                && QueueNativeShutdownRetriesLocked(NativeShutdownAttemptsPerBatch);
+        }
+    }
+
+    private static NativeReleaseResult TryReleaseNativeContextLocked()
+    {
+        NativeReleaseResult result;
+        Exception error;
         try
         {
-#if UNITY_EDITOR
-            UnregisterEditorHandlers();
-#endif
-            Ros2cs.Shutdown();
+            result = Ros2cs.TryShutdown(out error);
         }
-        catch (Exception e)
+        catch (Exception exception)
         {
-            lifecycleState = LifecycleState.ShutdownFailed;
-            Debug.LogException(e);
-            return;
-        }
-        finally
-        {
-            shutdownCompletionPending = false;
-            shutdownCompletionInProgress = false;
+            result = NativeReleaseResult.TerminalFailure;
+            error = exception;
         }
 
-        lifecycleState = LifecycleState.Uninitialized;
+        if (result == NativeReleaseResult.RetryableFailure)
+        {
+            Debug.LogWarning("Ros2 For Unity native shutdown remains pending: " + error?.Message);
+            return result;
+        }
+
+        shutdownCompletionInProgress = false;
         referenceCount = 0;
-        Ros2ForUnityNativePluginBootstrap.ResetNativeLibraryRegistration();
+        lifecycleState = result == NativeReleaseResult.TerminalFailure || nodeReleaseFailed
+            ? LifecycleState.ShutdownFailed
+            : LifecycleState.Uninitialized;
+#if UNITY_EDITOR
+        UnregisterEditorHandlers();
+#endif
         UnregisterCtrlCHandlerStatic();
+        if (error != null)
+        {
+            Debug.LogException(error);
+        }
+
+        if (lifecycleState == LifecycleState.Uninitialized)
+        {
+            Ros2ForUnityNativePluginBootstrap.ResetNativeLibraryRegistration();
+        }
+        else if (nodeReleaseFailed)
+        {
+            Debug.LogError("Ros2 For Unity shutdown recorded a terminal node release failure.");
+        }
+        return result;
+    }
+
+    internal static void RecordTerminalNodeRelease(Exception error)
+    {
+        lock (initMutex)
+        {
+            nodeReleaseFailed = true;
+        }
+        Debug.LogException(error);
     }
 
     internal static void RetryPendingShutdown()
