@@ -50,6 +50,7 @@ public class ROS2Node : IDisposable
     internal object spinGate;
     private static readonly TimeSpan SpinGateTimeout = TimeSpan.FromMilliseconds(250);
     private readonly int ownerThreadId;
+    private readonly ROS2ForUnity.ContextGeneration contextGeneration;
     private volatile bool disposed;
     private bool disposing;
     private Exception releaseFailure;
@@ -80,9 +81,10 @@ public class ROS2Node : IDisposable
     }
 
     // Use ROS2UnityComponent to create a node
-    internal ROS2Node(string unityROS2NodeName = DefaultNodeName)
+    internal ROS2Node(ROS2ForUnity.ContextGeneration generation, string unityROS2NodeName = DefaultNodeName)
     {
         ownerThreadId = Environment.CurrentManagedThreadId;
+        contextGeneration = generation;
         name = unityROS2NodeName;
         node = Ros2cs.CreateNode(name);
         NativeNode = node;
@@ -331,7 +333,7 @@ public class ROS2Node : IDisposable
             if (result == NativeReleaseResult.TerminalFailure)
             {
                 error = error ?? new InvalidOperationException("Native release failed for ROS2 node '" + name + "'.");
-                ROS2ForUnity.RecordTerminalNodeRelease(error);
+                ROS2ForUnity.RecordTerminalNodeRelease(contextGeneration, error);
             }
 
             lock (mutex)

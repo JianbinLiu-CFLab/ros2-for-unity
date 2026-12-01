@@ -35,6 +35,7 @@ internal static class Program
                     "init-rollback" => [InitRollbackPreservesPendingShutdown],
                     "node-terminal" => [TerminalNodeLeavesExecutorAndIsReportedOnShutdown],
                     "node-next-generation" => [SuccessfulInitClearsPriorNodeReleaseErrors],
+                    "node-late-error" => [LateNodeReleaseErrorsStayWithTheirGeneration],
                     _ => throw new ArgumentException("Unknown scenario: " + args[0])
                 };
 #endif
@@ -259,6 +260,9 @@ internal static class Program
 
         owner.Dispose();
         Check(exhausted.Wait(TimeSpan.FromSeconds(5)), "Native shutdown did not exhaust its three-attempt budget");
+        Check(ROS2UnityCore.LastContextShutdownResult == NativeReleaseResult.RetryableFailure
+            && ReferenceEquals(ROS2UnityCore.LastContextShutdownError, Ros2cs.RetryableError),
+            "Pending Context shutdown did not expose the last retryable failure");
         RejectContextInit("shutting down");
         ROS2ForUnity.RetryPendingShutdown();
         Check(attempts == 3 && Ros2ForUnityNativePluginBootstrap.ResetCalls == resetCalls,
@@ -267,6 +271,8 @@ internal static class Program
         Check(ROS2UnityCore.RetryPendingContextShutdown(), "Explicit shutdown request was rejected");
         Check(released.Wait(TimeSpan.FromSeconds(5)), "Explicit shutdown request did not resume native shutdown");
         Check(!owner.Ok(), "The released Context still reports ready");
+        Check(ROS2UnityCore.LastContextShutdownResult == NativeReleaseResult.Succeeded
+            && ROS2UnityCore.LastContextShutdownError == null, "Successful recovery did not clear the pending outcome");
         Check(attempts == 4 && Ros2ForUnityNativePluginBootstrap.ResetCalls == resetCalls + 1,
             "Native shutdown did not complete exactly once after explicit retry");
         Ros2cs.ShutdownOutcome = () => NativeReleaseResult.Succeeded;
@@ -453,6 +459,72 @@ internal static class Program
 
         Check(ROS2UnityCore.LastContextShutdownResult == NativeReleaseResult.Succeeded
             && ROS2UnityCore.LastContextShutdownError == null, "The next Context shutdown inherited the previous Node failure");
+    }
+
+    private static void LateNodeReleaseErrorsStayWithTheirGeneration()
+    {
+        using var owner = new ROS2ForUnity();
+        using var bothReleasing = new CountdownEvent(2);
+        using var finishBeforeInit = new ManualResetEventSlim();
+        using var finishAfterInit = new ManualResetEventSlim();
+        TimeSpan timeout = TimeSpan.FromSeconds(5);
+        Ros2cs.NodeOutcome = _ => NativeReleaseResult.TerminalFailure;
+
+        Task ReleaseDetachedNode(string name, ManualResetEventSlim finish) => Task.Run(() =>
+        {
+            ROS2Node node;
+            using (var core = new ROS2UnityCore())
+            {
+                node = core.CreateNode(name);
+                core.DetachNode(node);
+            }
+
+            ROS2Clock.OnDispose = () =>
+            {
+                bothReleasing.Signal();
+                Check(finish.Wait(timeout), "Timed out while delaying a detached Node error");
+            };
+            try
+            {
+                Check(!node.TryDispose(), "Detached Node lost its native failure");
+            }
+            finally
+            {
+                ROS2Clock.OnDispose = null;
+            }
+        });
+
+        Task before = ReleaseDetachedNode("late_node_before_init", finishBeforeInit);
+        Task after = ReleaseDetachedNode("late_node_after_init", finishAfterInit);
+        try
+        {
+            Check(bothReleasing.Wait(timeout), "Detached Nodes did not reach clock disposal");
+            owner.Dispose();
+            Check(ROS2UnityCore.LastContextShutdownResult == NativeReleaseResult.Succeeded,
+                "The first Context did not shut down before either Node error arrived");
+
+            finishBeforeInit.Set();
+            Check(before.Wait(timeout), "First detached Node release did not finish");
+            CheckNodeShutdownErrors(1);
+
+            using (var next = new ROS2ForUnity())
+            {
+                Check(next.Ok(), "Late Node failure blocked Context initialization");
+                finishAfterInit.Set();
+                Check(after.Wait(timeout), "Second detached Node release did not finish");
+                Check(ROS2UnityCore.LastContextShutdownResult == NativeReleaseResult.AlreadyReleased
+                    && ROS2UnityCore.LastContextShutdownError == null, "The active generation received a stale Node error");
+            }
+
+            Check(ROS2UnityCore.LastContextShutdownResult == NativeReleaseResult.Succeeded
+                && ROS2UnityCore.LastContextShutdownError == null, "The next shutdown reported a stale Node error");
+        }
+        finally
+        {
+            finishBeforeInit.Set();
+            finishAfterInit.Set();
+            Task.WaitAll([before, after], timeout);
+        }
     }
 
     private static void CheckNodeShutdownErrors(int expectedCount)

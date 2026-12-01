@@ -46,7 +46,10 @@ namespace ROS2
 
     public sealed class ROS2Clock : IDisposable
     {
-        public void Dispose() { }
+        [ThreadStatic]
+        internal static Action OnDispose;
+
+        public void Dispose() => OnDispose?.Invoke();
         internal void UpdateROSTimestamp(ref MessageWithHeader message) => throw new NotSupportedException();
     }
 

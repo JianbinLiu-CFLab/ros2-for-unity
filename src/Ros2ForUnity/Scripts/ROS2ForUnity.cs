@@ -59,9 +59,15 @@ internal class ROS2ForUnity : IDisposable
     private static bool shutdownCompletionInProgress = false;
     private static bool shutdownCompletionPending = false;
     private static int referenceCount = 0;
-    private static readonly List<Exception> nodeReleaseErrors = new List<Exception>();
-    private static NativeReleaseResult lastContextShutdownResult = NativeReleaseResult.AlreadyReleased;
-    private static Exception lastContextShutdownError;
+    internal sealed class ContextGeneration
+    {
+        internal readonly List<Exception> NodeReleaseErrors = new List<Exception>();
+        internal NativeReleaseResult NativeShutdownResult = NativeReleaseResult.AlreadyReleased;
+        internal Exception NativeShutdownError;
+    }
+
+    private static ContextGeneration contextGeneration = new ContextGeneration();
+    internal ContextGeneration Generation { get; }
     // Prevents repeatedly prepending the plugin path across multiple ROS2ForUnity instances.
     private static bool pathConfigured = false;
     private static string ros2ForUnityAssetFolderName = "Ros2ForUnity";
@@ -628,6 +634,7 @@ internal class ROS2ForUnity : IDisposable
 
             if (lifecycleState == LifecycleState.Initialized)
             {
+                Generation = contextGeneration;
                 referenceCount++;
                 ownsReference = true;
                 return;
@@ -680,6 +687,7 @@ internal class ROS2ForUnity : IDisposable
             {
                 Ros2cs.Init();
                 ros2csInitialized = true;
+                contextGeneration = new ContextGeneration();
                 RegisterCtrlCHandler();
 
                 string rmwImpl = Ros2cs.GetRMWImplementation();
@@ -689,9 +697,7 @@ internal class ROS2ForUnity : IDisposable
 #if UNITY_EDITOR
                 RegisterEditorHandlers();
 #endif
-                nodeReleaseErrors.Clear();
-                lastContextShutdownResult = NativeReleaseResult.AlreadyReleased;
-                lastContextShutdownError = null;
+                Generation = contextGeneration;
                 lifecycleState = LifecycleState.Initialized;
                 referenceCount = 1;
                 ownsReference = true;
@@ -885,12 +891,11 @@ internal class ROS2ForUnity : IDisposable
                     {
                         return;
                     }
+                    if (attempt + 1 == attempts)
+                    {
+                        shutdownCompletionInProgress = false;
+                    }
                 }
-            }
-
-            lock (initMutex)
-            {
-                shutdownCompletionInProgress = false;
             }
         });
         return shutdownCompletionInProgress;
@@ -920,6 +925,11 @@ internal class ROS2ForUnity : IDisposable
             error = exception;
         }
 
+        contextGeneration.NativeShutdownResult = result == NativeReleaseResult.AlreadyReleased
+            ? NativeReleaseResult.Succeeded
+            : result;
+        contextGeneration.NativeShutdownError = error;
+
         if (result == NativeReleaseResult.RetryableFailure)
         {
             Debug.LogWarning("Ros2 For Unity native shutdown remains pending: " + error?.Message);
@@ -931,23 +941,7 @@ internal class ROS2ForUnity : IDisposable
         lifecycleState = result == NativeReleaseResult.TerminalFailure
             ? LifecycleState.ShutdownFailed
             : LifecycleState.Uninitialized;
-        lastContextShutdownResult = NativeReleaseResult.Succeeded;
-        lastContextShutdownError = error;
 
-        if (nodeReleaseErrors.Count > 0)
-        {
-            var errors = new List<Exception>(nodeReleaseErrors);
-            if (error != null)
-            {
-                errors.Add(error);
-            }
-            lastContextShutdownError = new AggregateException("ROS 2 resources failed to release.", errors);
-        }
-
-        if (result == NativeReleaseResult.TerminalFailure || nodeReleaseErrors.Count > 0)
-        {
-            lastContextShutdownResult = NativeReleaseResult.TerminalFailure;
-        }
 #if UNITY_EDITOR
         UnregisterEditorHandlers();
 #endif
@@ -971,7 +965,12 @@ internal class ROS2ForUnity : IDisposable
         {
             lock (initMutex)
             {
-                return lastContextShutdownResult;
+                NativeReleaseResult result = contextGeneration.NativeShutdownResult;
+                if (result == NativeReleaseResult.Succeeded && contextGeneration.NodeReleaseErrors.Count > 0)
+                {
+                    return NativeReleaseResult.TerminalFailure;
+                }
+                return result;
             }
         }
     }
@@ -982,16 +981,29 @@ internal class ROS2ForUnity : IDisposable
         {
             lock (initMutex)
             {
-                return lastContextShutdownError;
+                Exception error = contextGeneration.NativeShutdownError;
+                if (contextGeneration.NativeShutdownResult == NativeReleaseResult.AlreadyReleased
+                    || contextGeneration.NativeShutdownResult == NativeReleaseResult.RetryableFailure
+                    || contextGeneration.NodeReleaseErrors.Count == 0)
+                {
+                    return error;
+                }
+
+                var errors = new List<Exception>(contextGeneration.NodeReleaseErrors);
+                if (error != null)
+                {
+                    errors.Add(error);
+                }
+                return new AggregateException("ROS 2 resources failed to release.", errors);
             }
         }
     }
 
-    internal static void RecordTerminalNodeRelease(Exception error)
+    internal static void RecordTerminalNodeRelease(ContextGeneration generation, Exception error)
     {
         lock (initMutex)
         {
-            nodeReleaseErrors.Add(error);
+            generation.NodeReleaseErrors.Add(error);
         }
         Debug.LogException(error);
     }

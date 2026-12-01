@@ -195,7 +195,7 @@ namespace ROS2
                         throw new InvalidOperationException("Cannot create node " + name + ". A node with this name already exists!");
                     }
                 }
-                ROS2Node node = new ROS2Node(name);
+                ROS2Node node = new ROS2Node(ros2forUnity.Generation, name);
                 node.spinGate = executor.SpinGate;
                 nodes.Add(node);
                 ros2csNodes.Add(node.NativeNode);
@@ -508,10 +508,10 @@ namespace ROS2
             return true;
         }
 
-        /// <summary>Gets the last shutdown outcome, including Node release failures. Successful Init resets it to AlreadyReleased.</summary>
+        /// <summary>Gets the shutdown outcome, including pending retries and Node release failures. Successful Init resets it to AlreadyReleased.</summary>
         public static NativeReleaseResult LastContextShutdownResult => ROS2ForUnity.LastContextShutdownResult;
 
-        /// <summary>Gets the last shutdown error, including any Node release errors. Successful Init clears it.</summary>
+        /// <summary>Gets the pending native shutdown error or the completed shutdown error. Successful Init clears it.</summary>
         public static Exception LastContextShutdownError => ROS2ForUnity.LastContextShutdownError;
 
         /// <summary>Schedules another bounded retry of pending native Context shutdown.</summary>

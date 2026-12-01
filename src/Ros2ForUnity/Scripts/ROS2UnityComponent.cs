@@ -216,7 +216,7 @@ public class ROS2UnityComponent : MonoBehaviour
                     throw new InvalidOperationException("Cannot create node " + name + ". A node with this name already exists!");
                 }
             }
-            ROS2Node node = new ROS2Node(name);
+            ROS2Node node = new ROS2Node(ros2forUnity.Generation, name);
             node.spinGate = executor.SpinGate;
             nodes.Add(node);
             ros2csNodes.Add(node.NativeNode);
