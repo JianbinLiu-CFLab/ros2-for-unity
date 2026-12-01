@@ -195,7 +195,7 @@ namespace ROS2
                         throw new InvalidOperationException("Cannot create node " + name + ". A node with this name already exists!");
                     }
                 }
-                ROS2Node node = new ROS2Node(name);
+                ROS2Node node = new ROS2Node(ros2forUnity.Generation, name);
                 node.spinGate = executor.SpinGate;
                 nodes.Add(node);
                 ros2csNodes.Add(node.NativeNode);
@@ -237,7 +237,7 @@ namespace ROS2
                 nativeIndex = ros2csNodes.IndexOf(node.NativeNode);
                 if (nodeIndex < 0 && nativeIndex < 0)
                 {
-                    return node.IsDisposed;
+                    return node.IsReleasedSuccessfully;
                 }
 
                 nodes.Remove(node);
@@ -250,9 +250,10 @@ namespace ROS2
                 return true;
             }
 
-            if (node.TryDispose())
+            NativeReleaseResult result = node.TryRelease();
+            if (result != NativeReleaseResult.RetryableFailure)
             {
-                return true;
+                return result != NativeReleaseResult.TerminalFailure;
             }
 
             lock (mutex)
@@ -507,6 +508,19 @@ namespace ROS2
             return true;
         }
 
+        /// <summary>Gets the shutdown outcome, including pending retries and Node release failures. Successful Init resets it to AlreadyReleased.</summary>
+        public static NativeReleaseResult LastContextShutdownResult => ROS2ForUnity.LastContextShutdownResult;
+
+        /// <summary>Gets the pending native shutdown error or the completed shutdown error. Successful Init clears it.</summary>
+        public static Exception LastContextShutdownError => ROS2ForUnity.LastContextShutdownError;
+
+        /// <summary>Schedules another bounded retry of pending native Context shutdown.</summary>
+        /// <returns>True when a retry was scheduled.</returns>
+        public static bool RetryPendingContextShutdown()
+        {
+            return ROS2ForUnity.RetryPendingNativeShutdown();
+        }
+
         public void DestroyNow()
         {
             Dispose();
@@ -644,18 +658,18 @@ namespace ROS2
             foreach (ROS2Node node in nodesToDispose)
             {
                 var nativeNode = node.NativeNode;
-                bool disposedNode;
+                NativeReleaseResult result;
                 try
                 {
-                    disposedNode = node.TryDispose();
+                    result = node.TryRelease();
                 }
                 catch (Exception e)
                 {
                     Debug.LogException(e);
-                    disposedNode = false;
+                    result = NativeReleaseResult.RetryableFailure;
                 }
 
-                if (!disposedNode)
+                if (result == NativeReleaseResult.RetryableFailure)
                 {
                     allDisposed = false;
                     continue;

@@ -216,7 +216,7 @@ public class ROS2UnityComponent : MonoBehaviour
                     throw new InvalidOperationException("Cannot create node " + name + ". A node with this name already exists!");
                 }
             }
-            ROS2Node node = new ROS2Node(name);
+            ROS2Node node = new ROS2Node(ros2forUnity.Generation, name);
             node.spinGate = executor.SpinGate;
             nodes.Add(node);
             ros2csNodes.Add(node.NativeNode);
@@ -235,6 +235,7 @@ public class ROS2UnityComponent : MonoBehaviour
         TryRemoveNode(node, false);
     }
 
+    /// <returns>True if removed from execution or accepted for deferred release, false if removal failed.</returns>
     public bool TryRemoveNode(ROS2Node node, bool dispose = true)
     {
         if (dispose)
@@ -251,12 +252,12 @@ public class ROS2UnityComponent : MonoBehaviour
         {
             if (nodes == null || ros2csNodes == null)
             {
-                return node.IsDisposed;
+                return node.IsReleasedSuccessfully;
             }
 
             nodeIndex = nodes.IndexOf(node);
             nativeIndex = ros2csNodes.IndexOf(node.NativeNode);
-            if (dispose && nodeSnapshotInFlight
+            if (dispose && !node.IsDisposed && nodeSnapshotInFlight
                 && executingSnapshot != null
                 && executingSnapshot.Nodes.Contains(node.NativeNode))
             {
@@ -270,7 +271,7 @@ public class ROS2UnityComponent : MonoBehaviour
 
             if (nodeIndex < 0 && nativeIndex < 0)
             {
-                return node.IsDisposed;
+                return node.IsReleasedSuccessfully;
             }
 
             nodes.Remove(node);
@@ -283,9 +284,10 @@ public class ROS2UnityComponent : MonoBehaviour
             return true;
         }
 
-        if (node.TryDispose())
+        NativeReleaseResult result = node.TryRelease();
+        if (result != NativeReleaseResult.RetryableFailure)
         {
-            return true;
+            return result != NativeReleaseResult.TerminalFailure;
         }
 
         lock (mutex)
@@ -423,18 +425,18 @@ public class ROS2UnityComponent : MonoBehaviour
 
         foreach (ROS2Node node in pending)
         {
-            bool disposedNode;
+            NativeReleaseResult result;
             try
             {
-                disposedNode = node.TryDispose();
+                result = node.TryRelease();
             }
             catch (Exception e)
             {
                 Debug.LogException(e);
-                disposedNode = false;
+                result = NativeReleaseResult.RetryableFailure;
             }
 
-            if (!disposedNode)
+            if (result == NativeReleaseResult.RetryableFailure)
             {
                 lock (mutex)
                 {
@@ -631,18 +633,18 @@ public class ROS2UnityComponent : MonoBehaviour
         foreach (ROS2Node node in nodesToDispose)
         {
             var nativeNode = node.NativeNode;
-            bool disposedNode;
+            NativeReleaseResult result;
             try
             {
-                disposedNode = node.TryDispose();
+                result = node.TryRelease();
             }
             catch (Exception e)
             {
                 Debug.LogException(e);
-                disposedNode = false;
+                result = NativeReleaseResult.RetryableFailure;
             }
 
-            if (!disposedNode)
+            if (result == NativeReleaseResult.RetryableFailure)
             {
                 allDisposed = false;
                 continue;

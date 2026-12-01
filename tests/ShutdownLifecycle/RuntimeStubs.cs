@@ -2,49 +2,141 @@ using System;
 
 namespace ROS2
 {
-    internal static class ROS2UnityComponent
+    internal static class ShutdownTestHooks
     {
         internal static Func<bool> StopAll = () => true;
-        internal static bool StopAllExecutorsForRosShutdown() => StopAll();
     }
 
-    internal interface INode { }
-
-    public class ROS2Node
+#if !TEST_UNITY_COMPONENT
+    internal static class ROS2UnityComponent
     {
-        internal readonly string name;
-        internal object spinGate;
-
-        internal ROS2Node(string name) => this.name = name;
-        internal INode NativeNode => throw new NotSupportedException();
-        internal bool IsDisposed => throw new NotSupportedException();
-        internal bool TryDispose() => throw new NotSupportedException();
+        internal static bool StopAllExecutorsForRosShutdown() => ShutdownTestHooks.StopAll();
     }
+#endif
+
+    internal interface INode
+    {
+        Publisher<T> CreatePublisher<T>(string topic, QualityOfServiceProfile qos) where T : Message, new() => throw new NotSupportedException();
+        Subscription<T> CreateSubscription<T>(string topic, Action<T> callback, QualityOfServiceProfile qos) where T : Message, new() => throw new NotSupportedException();
+        Service<I, O> CreateService<I, O>(string topic, Func<I, O> callback, QualityOfServiceProfile qos) where I : Message, new() where O : Message, new() => throw new NotSupportedException();
+        Client<I, O> CreateClient<I, O>(string topic, QualityOfServiceProfile qos) where I : Message, new() where O : Message, new() => throw new NotSupportedException();
+        bool RemovePublisher(IPublisherBase value) => throw new NotSupportedException();
+        bool RemoveSubscription(ISubscriptionBase value) => throw new NotSupportedException();
+        bool RemoveService(IServiceBase value) => throw new NotSupportedException();
+        bool RemoveClient(IClientBase value) => throw new NotSupportedException();
+    }
+
+    public class Message { }
+    public class MessageWithHeader : Message { }
+    public class Publisher<T> { }
+    public class Subscription<T> { }
+    public class Service<I, O> { }
+    public class Client<I, O> { }
+    public interface IPublisherBase { }
+    public interface ISubscriptionBase { }
+    public interface IServiceBase { }
+    public interface IClientBase { }
+    public enum QosPresetProfile { DEFAULT, SENSOR_DATA }
+
+    public sealed class QualityOfServiceProfile : IDisposable
+    {
+        public QualityOfServiceProfile(QosPresetProfile preset) { }
+        public void Dispose() { }
+    }
+
+    public sealed class ROS2Clock : IDisposable
+    {
+        [ThreadStatic]
+        internal static Action OnDispose;
+
+        public void Dispose() => OnDispose?.Invoke();
+        internal void UpdateROSTimestamp(ref MessageWithHeader message) => throw new NotSupportedException();
+    }
+
+    public enum NativeReleaseResult { Succeeded, AlreadyReleased, RetryableFailure, TerminalFailure }
 
     internal static class Ros2cs
     {
-        private static bool initialized;
-        internal static int ShutdownCalls;
-        internal static Action OnShutdown = () => { };
+        private sealed class NativeNode : INode { }
 
-        internal static void Init() => initialized = true;
+        private static bool initialized;
+        private static bool shutdownPending;
+        private static Exception terminalShutdownError;
+        internal static int ShutdownCalls;
+        internal static int RemoveNodeCalls;
+        internal static Action OnShutdown = () => { };
+        internal static Func<NativeReleaseResult> ShutdownOutcome = () => NativeReleaseResult.Succeeded;
+        internal static Func<INode, NativeReleaseResult> NodeOutcome = _ => NativeReleaseResult.Succeeded;
+        internal static Func<string> OnGetRmwImplementation = () => "test";
+        internal static readonly Exception RetryableError = new InvalidOperationException("Injected retryable shutdown failure");
+        internal static readonly Exception TerminalError = new InvalidOperationException("Injected terminal shutdown failure");
+        internal static readonly Exception NodeError = new InvalidOperationException("Injected terminal node failure");
+
+        internal static void Init()
+        {
+            if (shutdownPending)
+                throw new InvalidOperationException("Native shutdown is still pending");
+            terminalShutdownError = null;
+            initialized = true;
+        }
+
         internal static bool Ok() => initialized;
-        internal static string GetRMWImplementation() => "test";
-        internal static void SpinOnce(System.Collections.Generic.List<INode> nodes, double timeout) => throw new NotSupportedException();
+        internal static string GetRMWImplementation() => OnGetRmwImplementation();
+        internal static INode CreateNode(string name) => new NativeNode();
+        internal static void SpinOnce(System.Collections.Generic.List<INode> nodes, double timeout) { }
+
+        internal static bool RemoveNode(INode node)
+        {
+            TryRemoveNode(node, out Exception error);
+            if (error != null)
+                throw error;
+            return true;
+        }
+
+        internal static NativeReleaseResult TryRemoveNode(INode node, out Exception error)
+        {
+            RemoveNodeCalls++;
+            NativeReleaseResult result = NodeOutcome(node);
+            error = result == NativeReleaseResult.TerminalFailure ? NodeError : null;
+            return result;
+        }
 
         internal static void Shutdown()
         {
+            TryShutdown(out Exception error);
+            if (error != null)
+                throw error;
+        }
+
+        internal static NativeReleaseResult TryShutdown(out Exception error)
+        {
             ShutdownCalls++;
-            if (!initialized)
-            {
-                return;
-            }
+            error = terminalShutdownError;
+            if (!initialized && !shutdownPending)
+                return error == null ? NativeReleaseResult.AlreadyReleased : NativeReleaseResult.TerminalFailure;
 
             initialized = false;
-            OnShutdown();
+            NativeReleaseResult result;
+            try
+            {
+                OnShutdown();
+                result = ShutdownOutcome();
+                if (result == NativeReleaseResult.RetryableFailure)
+                    error = RetryableError;
+                if (result == NativeReleaseResult.TerminalFailure)
+                    error = TerminalError;
+            }
+            catch (Exception exception)
+            {
+                error = exception;
+                result = NativeReleaseResult.TerminalFailure;
+            }
+
+            shutdownPending = result == NativeReleaseResult.RetryableFailure;
+            terminalShutdownError = result == NativeReleaseResult.TerminalFailure ? error : null;
+            return result;
         }
     }
-
     internal static class Ros2ForUnityNativePluginBootstrap
     {
         internal static int ResetCalls;
@@ -70,6 +162,11 @@ namespace ROS2
 
 namespace UnityEngine
 {
+#if TEST_UNITY_COMPONENT
+    public class MonoBehaviour { }
+    internal sealed class DefaultExecutionOrderAttribute(int order) : Attribute { }
+    internal sealed class DisallowMultipleComponentAttribute : Attribute { }
+#endif
     internal enum RuntimePlatform { LinuxEditor, LinuxPlayer, WindowsEditor, WindowsPlayer }
 
     internal static class Application

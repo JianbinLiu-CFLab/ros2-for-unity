@@ -6,7 +6,7 @@ using ROS2;
 
 internal static class Program
 {
-    private static void Main()
+    private static void Main(string[] args)
     {
         string dataPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
         string assetPath = Path.Combine(dataPath, "Ros2ForUnity");
@@ -22,14 +22,24 @@ internal static class Program
         int failures = 0;
         try
         {
-            foreach (Action test in new Action[]
-            {
-                WaitsForNotification,
-                ConsumesNotificationDuringAttempt,
-                SchedulesNotificationAtBudgetLimit,
-                LastOwnerReleaseCompletesPendingShutdown,
-                NativeFailureBlocksFurtherShutdownAndInit
-            })
+#if TEST_UNITY_COMPONENT
+            Action[] tests = [DeferredComponentNodeReleasePreservesTerminalFailure];
+#else
+            Action[] tests = args.Length == 0
+                ? [WaitsForNotification, ConsumesNotificationDuringAttempt, SchedulesNotificationAtBudgetLimit,
+                    LastOwnerReleaseCompletesPendingShutdown, StandaloneContextReinitializes, NativeFailureBlocksFurtherShutdownAndInit]
+                : args[0] switch
+                {
+                    "retry-recovery" => [RetryBudgetExhaustionAllowsExplicitRecovery],
+                    "retry-terminal" => [LastNativeResultWins],
+                    "init-rollback" => [InitRollbackPreservesPendingShutdown],
+                    "node-terminal" => [TerminalNodeLeavesExecutorAndIsReportedOnShutdown],
+                    "node-next-generation" => [SuccessfulInitClearsPriorNodeReleaseErrors],
+                    "node-late-error" => [LateNodeReleaseErrorsStayWithTheirGeneration],
+                    _ => throw new ArgumentException("Unknown scenario: " + args[0])
+                };
+#endif
+            foreach (Action test in tests)
             {
                 try
                 {
@@ -40,7 +50,7 @@ internal static class Program
                 {
                     Console.Error.WriteLine("FAIL " + test.Method.Name + ": " + failure.Message);
                     failures++;
-                    ROS2UnityComponent.StopAll = () => true;
+                    ShutdownTestHooks.StopAll = () => true;
                     Ros2cs.OnShutdown = () => { };
                     ROS2ForUnity.RetryPendingShutdown();
                 }
@@ -59,7 +69,7 @@ internal static class Program
         using var owner = new ROS2ForUnity();
         int attempts = 0;
         int shutdownCalls = Ros2cs.ShutdownCalls;
-        ROS2UnityComponent.StopAll = () => ++attempts == 2;
+        ShutdownTestHooks.StopAll = () => ++attempts == 2;
         owner.Dispose();
         Check(attempts == 1 && Ros2cs.ShutdownCalls == shutdownCalls, "Retried without a notification");
 
@@ -72,7 +82,7 @@ internal static class Program
         using var owner = new ROS2ForUnity();
         int attempts = 0;
         int shutdownCalls = Ros2cs.ShutdownCalls;
-        ROS2UnityComponent.StopAll = () =>
+        ShutdownTestHooks.StopAll = () =>
         {
             if (++attempts == 2)
             {
@@ -97,7 +107,7 @@ internal static class Program
         int synchronousAttempts = 0;
         int attempts = 0;
         int shutdownCalls = Ros2cs.ShutdownCalls;
-        ROS2UnityComponent.StopAll = () =>
+        ShutdownTestHooks.StopAll = () =>
         {
             if (Environment.CurrentManagedThreadId == initiatingThread)
             {
@@ -130,9 +140,9 @@ internal static class Program
     private static void LastOwnerReleaseCompletesPendingShutdown()
     {
         SynchronizationContext previousContext = SynchronizationContext.Current;
-        Func<bool> previousStopAll = ROS2UnityComponent.StopAll;
+        Func<bool> previousStopAll = ShutdownTestHooks.StopAll;
         SynchronizationContext.SetSynchronizationContext(null);
-        ROS2UnityComponent.StopAll = ROS2UnityCore.StopAllExecutorsForRosShutdown;
+        ShutdownTestHooks.StopAll = ROS2UnityCore.StopAllExecutorsForRosShutdown;
         try
         {
             using var owner = new ROS2UnityCore();
@@ -155,7 +165,7 @@ internal static class Program
         }
         finally
         {
-            ROS2UnityComponent.StopAll = previousStopAll;
+            ShutdownTestHooks.StopAll = previousStopAll;
             SynchronizationContext.SetSynchronizationContext(previousContext);
         }
     }
@@ -166,7 +176,7 @@ internal static class Program
         int shutdownCalls = Ros2cs.ShutdownCalls;
         int resetCalls = Ros2ForUnityNativePluginBootstrap.ResetCalls;
         var failure = new InvalidOperationException("Injected native shutdown failure");
-        ROS2UnityComponent.StopAll = () => true;
+        ShutdownTestHooks.StopAll = () => true;
         Ros2cs.OnShutdown = () =>
         {
             ROS2ForUnity.RetryPendingShutdown();
@@ -194,6 +204,352 @@ internal static class Program
         }
 
         throw new InvalidOperationException("Allowed reinitialization after failed native shutdown");
+    }
+
+    private static void StandaloneContextReinitializes()
+    {
+        ShutdownTestHooks.StopAll = () => true;
+        string metadataPath = Path.Combine(ROS2ForUnity.GetPluginPath(), "metadata_ros2cs.xml");
+        string originalMetadata = File.ReadAllText(metadataPath);
+        const string ownerVariable = "R2FU_STANDALONE_ROS_DISTRO_OWNER_PID";
+        string originalOwner = Environment.GetEnvironmentVariable(ownerVariable);
+        try
+        {
+            File.WriteAllText(metadataPath, originalMetadata.Replace("<standalone>false", "<standalone>true"));
+            Environment.SetEnvironmentVariable(ownerVariable, "0");
+            RejectContextInit("should not source ROS2");
+            Environment.SetEnvironmentVariable("ROS_DISTRO", null);
+
+            using (var first = new ROS2ForUnity())
+                Check(first.Ok(), "Standalone Context did not initialize");
+
+            Check(Environment.GetEnvironmentVariable(ownerVariable) == Environment.ProcessId.ToString(),
+                "Standalone initialization did not record ownership for this process");
+            using (var second = new ROS2ForUnity())
+                Check(second.Ok(), "Standalone Context did not reinitialize");
+
+            Environment.SetEnvironmentVariable("ROS_DISTRO", "humble");
+            RejectContextInit("should not source ROS2");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("ROS_DISTRO", "jazzy");
+            Environment.SetEnvironmentVariable(ownerVariable, originalOwner);
+            File.WriteAllText(metadataPath, originalMetadata);
+        }
+    }
+
+    private static void RetryBudgetExhaustionAllowsExplicitRecovery()
+    {
+        using var owner = new ROS2ForUnity();
+        using var exhausted = new ManualResetEventSlim();
+        using var released = new ManualResetEventSlim();
+        int attempts = 0;
+        int resetCalls = Ros2ForUnityNativePluginBootstrap.ResetCalls;
+        ShutdownTestHooks.StopAll = () => true;
+        Ros2cs.ShutdownOutcome = () =>
+        {
+            int attempt = Interlocked.Increment(ref attempts);
+            if (attempt == 3)
+                exhausted.Set();
+            if (attempt < 4)
+                return NativeReleaseResult.RetryableFailure;
+            released.Set();
+            return NativeReleaseResult.Succeeded;
+        };
+
+        owner.Dispose();
+        Check(exhausted.Wait(TimeSpan.FromSeconds(5)), "Native shutdown did not exhaust its three-attempt budget");
+        Check(ROS2UnityCore.LastContextShutdownResult == NativeReleaseResult.RetryableFailure
+            && ReferenceEquals(ROS2UnityCore.LastContextShutdownError, Ros2cs.RetryableError),
+            "Pending Context shutdown did not expose the last retryable failure");
+        RejectContextInit("shutting down");
+        ROS2ForUnity.RetryPendingShutdown();
+        Check(attempts == 3 && Ros2ForUnityNativePluginBootstrap.ResetCalls == resetCalls,
+            "Executor notification consumed a native retry or reset native ownership");
+
+        Check(ROS2UnityCore.RetryPendingContextShutdown(), "Explicit shutdown request was rejected");
+        Check(released.Wait(TimeSpan.FromSeconds(5)), "Explicit shutdown request did not resume native shutdown");
+        Check(!owner.Ok(), "The released Context still reports ready");
+        Check(ROS2UnityCore.LastContextShutdownResult == NativeReleaseResult.Succeeded
+            && ROS2UnityCore.LastContextShutdownError == null, "Successful recovery did not clear the pending outcome");
+        Check(attempts == 4 && Ros2ForUnityNativePluginBootstrap.ResetCalls == resetCalls + 1,
+            "Native shutdown did not complete exactly once after explicit retry");
+        Ros2cs.ShutdownOutcome = () => NativeReleaseResult.Succeeded;
+        using var next = new ROS2ForUnity();
+        Check(next.Ok(), "Context did not initialize after successful native shutdown");
+    }
+
+    private static void LastNativeResultWins()
+    {
+        using var owner = new ROS2ForUnity();
+        using var terminal = new ManualResetEventSlim();
+        int attempts = 0;
+        int resetCalls = Ros2ForUnityNativePluginBootstrap.ResetCalls;
+        Ros2cs.ShutdownOutcome = () =>
+        {
+            if (Interlocked.Increment(ref attempts) < 3)
+                return NativeReleaseResult.RetryableFailure;
+            terminal.Set();
+            return NativeReleaseResult.TerminalFailure;
+        };
+
+        owner.Dispose();
+        Check(terminal.Wait(TimeSpan.FromSeconds(5)), "Native shutdown never reached the terminal attempt");
+        RejectContextInit("shutdown failed");
+        ROS2ForUnity.RetryPendingShutdown();
+        UnityEditor.EditorApplication.ExitPlayMode();
+        Check(attempts == 3 && Ros2ForUnityNativePluginBootstrap.ResetCalls == resetCalls,
+            "Earlier attempts hid the terminal result or caused another release");
+        Check(ReferenceEquals(UnityEngine.Debug.LastException, Ros2cs.TerminalError), "Lost the final native error");
+        Check(ROS2UnityCore.LastContextShutdownResult == NativeReleaseResult.TerminalFailure
+            && ReferenceEquals(ROS2UnityCore.LastContextShutdownError, Ros2cs.TerminalError),
+            "The public shutdown outcome did not retain the Context error");
+    }
+
+    private static void InitRollbackPreservesPendingShutdown()
+    {
+        using var retryStarted = new ManualResetEventSlim();
+        using var releaseRetry = new ManualResetEventSlim();
+        using var released = new ManualResetEventSlim();
+        int attempts = 0;
+        int resetCalls = Ros2ForUnityNativePluginBootstrap.ResetCalls;
+        Ros2cs.OnGetRmwImplementation = () => throw new InvalidOperationException("Injected RMW lookup failure");
+        Ros2cs.ShutdownOutcome = () =>
+        {
+            if (Interlocked.Increment(ref attempts) == 1)
+                return NativeReleaseResult.RetryableFailure;
+            retryStarted.Set();
+            Check(releaseRetry.Wait(TimeSpan.FromSeconds(5)), "Rollback test did not release the retry");
+            released.Set();
+            return NativeReleaseResult.Succeeded;
+        };
+
+        try
+        {
+            RejectContextInit("Injected RMW lookup failure");
+            Check(retryStarted.Wait(TimeSpan.FromSeconds(5)), "Init rollback did not schedule native shutdown retry");
+            Check(Ros2ForUnityNativePluginBootstrap.ResetCalls == resetCalls, "Init rollback reset registration while native shutdown was pending");
+        }
+        finally
+        {
+            Ros2cs.OnGetRmwImplementation = () => "test";
+            releaseRetry.Set();
+        }
+
+        Check(released.Wait(TimeSpan.FromSeconds(5)), "Init rollback did not reach native shutdown success");
+        Ros2cs.ShutdownOutcome = () => NativeReleaseResult.Succeeded;
+        using var next = new ROS2ForUnity();
+        Check(next.Ok() && Ros2ForUnityNativePluginBootstrap.ResetCalls == resetCalls + 1,
+            "Init rollback did not recover the Context and native registration");
+    }
+
+    private static void TerminalNodeLeavesExecutorAndIsReportedOnShutdown()
+    {
+        using var core = new ROS2UnityCore();
+        ROS2Node failed = core.CreateNode("release_failure");
+        ROS2Node live = core.CreateNode("still_owned");
+        ROS2Node directlyDisposed = core.CreateNode("direct_dispose_failure");
+        INode failedNative = failed.NativeNode;
+        INode directNative = directlyDisposed.NativeNode;
+        Ros2cs.NodeOutcome = native => ReferenceEquals(native, failedNative) || ReferenceEquals(native, directNative)
+            ? NativeReleaseResult.TerminalFailure
+            : NativeReleaseResult.Succeeded;
+
+        try
+        {
+            directlyDisposed.Dispose();
+            throw new InvalidOperationException("First Dispose did not report the terminal failure");
+        }
+        catch (InvalidOperationException error) when (ReferenceEquals(error.InnerException, Ros2cs.NodeError))
+        {
+        }
+        directlyDisposed.Dispose();
+        Check(!directlyDisposed.TryDispose() && Ros2cs.RemoveNodeCalls == 1,
+            "Repeated Dispose attempted native release or lost the terminal status");
+
+        Check(!core.TryRemoveNode(failed), "Reported terminal node release as successful");
+        failed.Dispose();
+        Check(failed.IsDisposed && !failed.TryDispose() && !core.TryRemoveNode(failed),
+            "Repeated disposal lost the terminal node outcome");
+        var capture = typeof(ROS2UnityCore).GetMethod("CaptureSnapshot",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        var snapshot = (ROS2ExecutorSnapshot)capture.Invoke(core, null);
+        Check(!snapshot.Nodes.Contains(failedNative) && !snapshot.Nodes.Contains(directNative) && snapshot.Nodes.Contains(live.NativeNode),
+            "Executor snapshot retained the terminal node or lost the live node");
+
+        int shutdownCalls = Ros2cs.ShutdownCalls;
+        int resetCalls = Ros2ForUnityNativePluginBootstrap.ResetCalls;
+        core.Dispose();
+        Check(Ros2cs.RemoveNodeCalls == 3 && Ros2cs.ShutdownCalls == shutdownCalls + 1,
+            "Teardown retried the terminal node or failed to release remaining resources");
+        Check(Ros2ForUnityNativePluginBootstrap.ResetCalls == resetCalls + 1,
+            "Node failure prevented cleanup of a successfully released Context");
+        CheckNodeShutdownErrors(2);
+        using var next = new ROS2ForUnity();
+        Check(next.Ok(), "Node release failure prevented the next Context from initializing");
+    }
+
+#if TEST_UNITY_COMPONENT
+    private static void DeferredComponentNodeReleasePreservesTerminalFailure()
+    {
+        var component = new ROS2UnityComponent();
+        object InvokeComponentMethod(string name) => typeof(ROS2UnityComponent)
+            .GetMethod(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            .Invoke(component, null);
+
+        try
+        {
+            ROS2Node failed = component.CreateNode("deferred_failure");
+            ROS2Node live = component.CreateNode("still_owned");
+            INode failedNativeNode = failed.NativeNode;
+            var inFlight = (ROS2ExecutorSnapshot)InvokeComponentMethod("CaptureSnapshot");
+            Check(inFlight.Nodes.Contains(failedNativeNode), "Target node was not in the in-flight snapshot");
+            Check(component.TryRemoveNode(failed) && Ros2cs.RemoveNodeCalls == 0,
+                "Deferred removal did not accept the request without releasing the in-flight node");
+
+            InvokeComponentMethod("SnapshotFinished");
+            int attempts = 0;
+            Ros2cs.NodeOutcome = native => !ReferenceEquals(native, failedNativeNode)
+                ? NativeReleaseResult.Succeeded
+                : ++attempts == 1 ? NativeReleaseResult.RetryableFailure : NativeReleaseResult.TerminalFailure;
+
+            InvokeComponentMethod("RetryPendingNodeDisposals");
+            Check(!failed.IsDisposed && attempts == 1, "Retryable release did not retain the pending node");
+            InvokeComponentMethod("RetryPendingNodeDisposals");
+            InvokeComponentMethod("RetryPendingNodeDisposals");
+            Check(failed.IsDisposed && !failed.TryDispose() && attempts == 2,
+                "Terminal release lost its outcome or was retried");
+
+            var next = (ROS2ExecutorSnapshot)InvokeComponentMethod("CaptureSnapshot");
+            Check(!next.Nodes.Contains(failedNativeNode) && next.Nodes.Contains(live.NativeNode),
+                "The next snapshot retained the failed node or lost the live node");
+            InvokeComponentMethod("SnapshotFinished");
+            InvokeComponentMethod("OnDestroy");
+            Check(Ros2cs.RemoveNodeCalls == 3 && Ros2cs.ShutdownCalls == 1,
+                "Component teardown did not release the remaining node and native Context exactly once");
+            CheckNodeShutdownErrors(1);
+            using var nextContext = new ROS2ForUnity();
+            Check(nextContext.Ok(), "Deferred Node failure prevented the next Context from initializing");
+        }
+        finally
+        {
+            InvokeComponentMethod("OnDestroy");
+        }
+    }
+#endif
+
+    private static void SuccessfulInitClearsPriorNodeReleaseErrors()
+    {
+        using (var core = new ROS2UnityCore())
+        {
+            ROS2Node node = core.CreateNode("first_generation_failure");
+            Ros2cs.NodeOutcome = _ => NativeReleaseResult.TerminalFailure;
+            Check(!core.TryRemoveNode(node) && core.Ok(), "Node release failure did not preserve the running Context");
+        }
+
+        CheckNodeShutdownErrors(1);
+        Ros2cs.NodeOutcome = _ => NativeReleaseResult.Succeeded;
+        using (var next = new ROS2UnityCore())
+        {
+            Check(next.Ok() && ROS2UnityCore.LastContextShutdownResult == NativeReleaseResult.AlreadyReleased
+                && ROS2UnityCore.LastContextShutdownError == null, "Successful Init retained previous shutdown evidence");
+            next.CreateNode("second_generation_node");
+        }
+
+        Check(ROS2UnityCore.LastContextShutdownResult == NativeReleaseResult.Succeeded
+            && ROS2UnityCore.LastContextShutdownError == null, "The next Context shutdown inherited the previous Node failure");
+    }
+
+    private static void LateNodeReleaseErrorsStayWithTheirGeneration()
+    {
+        using var owner = new ROS2ForUnity();
+        using var bothReleasing = new CountdownEvent(2);
+        using var finishBeforeInit = new ManualResetEventSlim();
+        using var finishAfterInit = new ManualResetEventSlim();
+        TimeSpan timeout = TimeSpan.FromSeconds(5);
+        Ros2cs.NodeOutcome = _ => NativeReleaseResult.TerminalFailure;
+
+        Task ReleaseDetachedNode(string name, ManualResetEventSlim finish) => Task.Run(() =>
+        {
+            ROS2Node node;
+            using (var core = new ROS2UnityCore())
+            {
+                node = core.CreateNode(name);
+                core.DetachNode(node);
+            }
+
+            ROS2Clock.OnDispose = () =>
+            {
+                bothReleasing.Signal();
+                Check(finish.Wait(timeout), "Timed out while delaying a detached Node error");
+            };
+            try
+            {
+                Check(!node.TryDispose(), "Detached Node lost its native failure");
+            }
+            finally
+            {
+                ROS2Clock.OnDispose = null;
+            }
+        });
+
+        Task before = ReleaseDetachedNode("late_node_before_init", finishBeforeInit);
+        Task after = ReleaseDetachedNode("late_node_after_init", finishAfterInit);
+        try
+        {
+            Check(bothReleasing.Wait(timeout), "Detached Nodes did not reach clock disposal");
+            owner.Dispose();
+            Check(ROS2UnityCore.LastContextShutdownResult == NativeReleaseResult.Succeeded,
+                "The first Context did not shut down before either Node error arrived");
+
+            finishBeforeInit.Set();
+            Check(before.Wait(timeout), "First detached Node release did not finish");
+            CheckNodeShutdownErrors(1);
+
+            using (var next = new ROS2ForUnity())
+            {
+                Check(next.Ok(), "Late Node failure blocked Context initialization");
+                finishAfterInit.Set();
+                Check(after.Wait(timeout), "Second detached Node release did not finish");
+                Check(ROS2UnityCore.LastContextShutdownResult == NativeReleaseResult.AlreadyReleased
+                    && ROS2UnityCore.LastContextShutdownError == null, "The active generation received a stale Node error");
+            }
+
+            Check(ROS2UnityCore.LastContextShutdownResult == NativeReleaseResult.Succeeded
+                && ROS2UnityCore.LastContextShutdownError == null, "The next shutdown reported a stale Node error");
+        }
+        finally
+        {
+            finishBeforeInit.Set();
+            finishAfterInit.Set();
+            Task.WaitAll([before, after], timeout);
+        }
+    }
+
+    private static void CheckNodeShutdownErrors(int expectedCount)
+    {
+        Check(ROS2UnityCore.LastContextShutdownResult == NativeReleaseResult.TerminalFailure,
+            "The final outcome did not preserve the Node failure");
+        var error = ROS2UnityCore.LastContextShutdownError as AggregateException;
+        Check(error != null && error.InnerExceptions.Count == expectedCount,
+            "The final error did not aggregate every Node release failure");
+        foreach (Exception nodeError in error.InnerExceptions)
+            Check(ReferenceEquals(nodeError, Ros2cs.NodeError), "The final error lost the original Node exception");
+    }
+
+    private static void RejectContextInit(string expectedMessage)
+    {
+        try
+        {
+            using var unexpected = new ROS2ForUnity();
+        }
+        catch (InvalidOperationException error) when (error.Message.Contains(expectedMessage))
+        {
+            return;
+        }
+
+        throw new InvalidOperationException("Context initialization did not report: " + expectedMessage);
     }
 
     private static void Check(bool condition, string message)
