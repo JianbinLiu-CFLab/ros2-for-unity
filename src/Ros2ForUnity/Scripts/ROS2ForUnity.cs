@@ -782,6 +782,11 @@ internal class ROS2ForUnity : IDisposable
 
     private static void CompleteShutdownShared()
     {
+        CompleteShutdownShared(true);
+    }
+
+    private static void CompleteShutdownShared(bool allowExecutorFollowup)
+    {
         bool retryRequested = false;
         lock (initMutex)
         {
@@ -818,15 +823,17 @@ internal class ROS2ForUnity : IDisposable
         {
             lock (initMutex)
             {
-                retryRequested = shutdownCompletionPending;
+                bool notificationReceived = shutdownCompletionPending;
+                retryRequested = notificationReceived && allowExecutorFollowup;
                 lifecycleState = LifecycleState.ShutdownPending;
-                shutdownCompletionPending = !retryRequested;
+                shutdownCompletionPending = notificationReceived && !retryRequested;
                 shutdownCompletionInProgress = false;
             }
 
             if (retryRequested)
             {
-                CompleteShutdownShared();
+                // Consume one completion notification and allow one additional executor-stop attempt.
+                CompleteShutdownShared(false);
             }
             return;
         }
@@ -853,12 +860,11 @@ internal class ROS2ForUnity : IDisposable
             catch (Exception e)
             {
                 Debug.LogException(e);
-                shutdownCompletionPending = true;
                 shutdownFailed = true;
             }
             finally
             {
-                retryRequested = shutdownCompletionPending;
+                bool notificationReceived = shutdownCompletionPending;
                 if (!shutdownFailed)
                 {
                     lifecycleState = LifecycleState.Uninitialized;
@@ -867,8 +873,10 @@ internal class ROS2ForUnity : IDisposable
                 }
                 else
                 {
+                    // Native cleanup failure is terminal for this attempt. Preserve only a
+                    // real concurrent completion notification for a later explicit retry.
                     lifecycleState = LifecycleState.ShutdownPending;
-                    shutdownCompletionPending = !retryRequested;
+                    shutdownCompletionPending = notificationReceived;
                 }
                 shutdownCompletionInProgress = false;
                 if (!shutdownFailed)
@@ -879,14 +887,9 @@ internal class ROS2ForUnity : IDisposable
             }
         }
 
-        if (retryRequested)
-        {
-            CompleteShutdownShared();
-        }
-
         if (shutdownFailed)
         {
-            Debug.LogError("Ros2 For Unity shutdown remains pending and will be retried.");
+            Debug.LogError("Ros2 For Unity shutdown remains pending and requires a later retry.");
         }
     }
 
