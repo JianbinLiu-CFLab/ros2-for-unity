@@ -170,7 +170,7 @@ public class ROS2UnityComponent : MonoBehaviour
 
         foreach (ROS2UnityComponent component in snapshot)
         {
-            if (component == null)
+            if (ReferenceEquals(component, null))
                 continue;
 
             if (!component.StopForRosShutdown())
