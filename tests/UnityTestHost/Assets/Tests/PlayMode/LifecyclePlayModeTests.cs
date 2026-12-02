@@ -169,18 +169,23 @@ public class LifecyclePlayModeTests
         return true;
     }
 
+    // Reads the sensor's live publisher from either field layout: publisherOwnership (Plan30 B2) or publisher (before B2).
     private static IPublisherBase CurrentPublisher(TestPressureSensor sensor)
     {
-        FieldInfo ownershipField = typeof(Sensor<sensor_msgs.msg.FluidPressure>)
-            .GetField("publisherOwnership", BindingFlags.Instance | BindingFlags.NonPublic);
-        object ownership = ownershipField?.GetValue(sensor);
-        if (ownership == null)
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        Type sensorType = typeof(Sensor<sensor_msgs.msg.FluidPressure>);
+        FieldInfo ownershipField = sensorType.GetField("publisherOwnership", flags);
+        if (ownershipField != null)
         {
-            return null;
+            object ownership = ownershipField.GetValue(sensor);
+            return ownership == null
+                ? null
+                : (IPublisherBase)ownership.GetType().GetProperty("Publisher", flags).GetValue(ownership);
         }
-        return (IPublisherBase)ownership.GetType()
-            .GetProperty("Publisher", BindingFlags.Instance | BindingFlags.NonPublic)
-            .GetValue(ownership);
+
+        FieldInfo publisherField = sensorType.GetField("publisher", flags);
+        Assert.That(publisherField, Is.Not.Null, "Sensor<T> has neither publisherOwnership nor publisher");
+        return (IPublisherBase)publisherField.GetValue(sensor);
     }
 
     private static IEnumerator WaitUntil(Func<bool> condition)

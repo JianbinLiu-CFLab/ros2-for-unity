@@ -24,5 +24,13 @@ if [[ -n "$source_checkout" ]]; then
   commit="$(git -C "$source_checkout" rev-parse HEAD)"
   if [[ -n "$(git -C "$source_checkout" status --porcelain -- src/Ros2ForUnity/Scripts)" ]]; then dirty="true"; else dirty="false"; fi
 fi
-printf '{"zip":"%s","zipSha256":"%s","r2fuCommit":"%s","r2fuScriptsDirty":%s}\n' "$release_zip" "$sha" "$commit" "$dirty" > "$host_root/test-input.json"
+json_escape() {
+  local value="${1//\\/\\\\}"
+  value="${value//\"/\\\"}"
+  value="${value//$'\t'/\\t}"
+  value="${value//$'\n'/\\n}"
+  printf '%s' "${value//$'\r'/\\r}"
+}
+printf '{"zip":"%s","zipSha256":"%s","r2fuCommit":"%s","r2fuScriptsDirty":%s}\n' \
+  "$(json_escape "$release_zip")" "$sha" "$commit" "$dirty" > "$host_root/test-input.json"
 rm -rf "$temp_root"
