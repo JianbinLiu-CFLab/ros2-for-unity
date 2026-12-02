@@ -51,6 +51,14 @@ internal class PostInstall : IPostprocessBuildWithReport
         }
     }
 
+    private static void CopyFileReplacing(string source, string destination)
+    {
+        if (File.Exists(destination)) {
+            File.Delete(destination);
+        }
+        FileUtil.CopyFileOrDirectory(source, destination);
+    }
+
     /// <summary>
     /// Copies ROS 2 metadata XML and versioned native libraries to the Player output.
     /// Unity's asset pipeline does not copy these runtime support files automatically.
@@ -83,10 +91,10 @@ internal class PostInstall : IPostprocessBuildWithReport
         ValidateMetadataXml(r2fuMeta);
         ValidateMetadataXml(r2csMeta);
 
-        FileUtil.CopyFileOrDirectory(
+        CopyFileReplacing(
             r2fuMeta, dataDir + "/" + r2fuMetadataName);
         if (EditorUserBuildSettings.activeBuildTarget == BuildTarget.StandaloneLinux64) {
-            FileUtil.CopyFileOrDirectory(
+            CopyFileReplacing(
                 r2csMeta, pluginsDir + "/" + r2csMetadataName);
 
             // Copy versioned libraries (Unity skips them)
@@ -95,13 +103,13 @@ internal class PostInstall : IPostprocessBuildWithReport
                                     .Where(path => soWithVersionReg.IsMatch(path))
                                     .ToList();
             foreach (var libPath in versionedLibs) {
-                FileUtil.CopyFileOrDirectory(
+                CopyFileReplacing(
                     libPath, pluginsDir + "/" + Path.GetFileName(libPath));
             }
         } else {
             var windowsPluginsDir = pluginsDir + "/x86_64";
             Directory.CreateDirectory(windowsPluginsDir);
-            FileUtil.CopyFileOrDirectory(
+            CopyFileReplacing(
                 r2csMeta, windowsPluginsDir + "/" + r2csMetadataName);
         }
     }
