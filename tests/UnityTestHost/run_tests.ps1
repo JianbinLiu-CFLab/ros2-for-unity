@@ -19,7 +19,9 @@ $env:ProgramData = if ($env:ProgramData) { $env:ProgramData } else { "C:\Program
 $env:ALLUSERSPROFILE = if ($env:ALLUSERSPROFILE) { $env:ALLUSERSPROFILE } else { $env:ProgramData }
 
 # Only a results file written by this run counts as evidence.
-Remove-Item -LiteralPath $Results -Force -ErrorAction SilentlyContinue
+if (Test-Path -LiteralPath $Results) {
+    Remove-Item -LiteralPath $Results -Force -ErrorAction Stop
+}
 # Start-Process joins arguments with spaces, so quote every path.
 $process = Start-Process -FilePath $UnityPath -ArgumentList @(
     "-batchmode", "-nographics", "-projectPath", "`"$hostRoot`"",
@@ -33,20 +35,24 @@ if (-not (Test-Path -LiteralPath $Results -PathType Leaf)) {
     exit $(if ($exitCode -ne 0) { $exitCode } else { 1 })
 }
 try {
-    $run = ([xml](Get-Content -LiteralPath $Results -Raw)).'test-run'
+    $run = ([xml](Get-Content -LiteralPath $Results -Raw)).DocumentElement
 } catch {
     $run = $null
 }
-if ($null -eq $run) {
-    Write-Error "Test results are not NUnit XML: $Results" -ErrorAction Continue
+if ($null -eq $run -or $run.Name -ne "test-run") {
+    Write-Error "Test results are not NUnit XML with a <test-run> root: $Results" -ErrorAction Continue
     exit $(if ($exitCode -ne 0) { $exitCode } else { 1 })
 }
-$total = [int]$run.total
-Write-Host "$TestPlatform result=$($run.result) total=$total passed=$($run.passed) failed=$($run.failed) skipped=$($run.skipped)"
+function Get-Count([string]$Name) {
+    $value = 0
+    if ([int]::TryParse($run.GetAttribute($Name), [ref]$value)) { return $value }
+    return -1
+}
+Write-Host "$TestPlatform result=$($run.GetAttribute('result')) total=$($run.GetAttribute('total')) passed=$($run.GetAttribute('passed')) failed=$($run.GetAttribute('failed')) skipped=$($run.GetAttribute('skipped'))"
 if ($exitCode -ne 0) { exit $exitCode }
-if ($total -eq 0) {
-    Write-Error "No tests ran: $Results" -ErrorAction Continue
+if ((Get-Count "total") -le 0 -or (Get-Count "passed") -le 0) {
+    Write-Error "No tests passed: $Results" -ErrorAction Continue
     exit 1
 }
-if ($run.result -ne "Passed") { exit 1 }
+if ($run.GetAttribute("result") -ne "Passed" -or (Get-Count "failed") -ne 0) { exit 1 }
 exit 0
