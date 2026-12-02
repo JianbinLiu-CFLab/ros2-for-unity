@@ -84,7 +84,7 @@ public class ROS2ScalableTimeSource : ITimeSource, IDisposable
     if (!scaleChangedAtRead)
     {
       // Until Unity timeScale changes, preserve the default ROS/system clock behavior.
-      TimeUtils.TimeFromTotalSeconds(GetRosNowSeconds(), out seconds, out nanoseconds);
+      GetRosNow(out seconds, out nanoseconds);
     }
     else
     {
@@ -109,10 +109,24 @@ public class ROS2ScalableTimeSource : ITimeSource, IDisposable
     lock (clockMutex)
     {
       if (clock == null)
-      { // Create clock which uses system time by default (unless use_sim_time is set in ros2)
+      { // Create a clock which uses system time.
         clock = new ROS2.Clock();
       }
       return clock.Now.Seconds;
+    }
+  }
+
+  private void GetRosNow(out int seconds, out uint nanoseconds)
+  {
+    lock (clockMutex)
+    {
+      if (clock == null)
+      {
+        clock = new ROS2.Clock();
+      }
+      RosTime now = clock.Now;
+      seconds = now.sec;
+      nanoseconds = now.nanosec;
     }
   }
 

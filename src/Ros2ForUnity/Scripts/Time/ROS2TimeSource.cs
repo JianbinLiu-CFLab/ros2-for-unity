@@ -20,11 +20,11 @@ namespace ROS2
 {
 
 /// <summary>
-/// ROS 2 clock time source that uses ROS system time by default and follows use_sim_time when the underlying ROS clock is configured for simulated time.
+/// ROS 2 clock time source that uses ROS system time.
 /// </summary>
 /// <remarks>
 /// This source requires an initialized ros2cs context. It lazily creates the underlying ROS 2 clock on
-/// first use and disposes it with the time source.
+/// first use and disposes it with the time source. Simulated time is not supported.
 /// </remarks>
 public class ROS2TimeSource : ITimeSource, IDisposable
 {
@@ -45,17 +45,18 @@ public class ROS2TimeSource : ITimeSource, IDisposable
       return false;
     }
 
-    double nowSeconds;
+    RosTime now;
     lock (clockMutex)
     {
       if (clock == null)
-      { // Create clock which uses system time by default (unless use_sim_time is set in ros2)
+      { // Create a clock which uses system time.
         clock = new ROS2.Clock();
       }
-      nowSeconds = clock.Now.Seconds;
+      now = clock.Now;
     }
 
-    TimeUtils.TimeFromTotalSeconds(nowSeconds, out seconds, out nanoseconds);
+    seconds = now.sec;
+    nanoseconds = now.nanosec;
     return true;
   }
 

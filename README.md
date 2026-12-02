@@ -24,6 +24,8 @@ Advantages of this module include:
 - Custom messages are generated automatically with build, using standard ROS2 way. It is straightforward to generate and use them without having to define `.cs` equivalents by hand.
 - The module is wrapped as a Unity asset.
 
+`ROS2TimeSource` and `ROS2ScalableTimeSource` use ROS system time. ROS simulated time through `use_sim_time` is not supported.
+
 ## Maintained integration line
 
 For the JianbinLiu-CFLab fork, `main` is the maintained integration line.
