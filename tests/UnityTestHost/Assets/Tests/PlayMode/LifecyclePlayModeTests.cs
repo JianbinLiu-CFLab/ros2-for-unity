@@ -85,6 +85,75 @@ public class LifecyclePlayModeTests
     }
 
     [UnityTest]
+    public IEnumerator DeferredNodeReleaseRunsWhenTimeScaleIsZero()
+    {
+        Time.timeScale = 0.0f;
+        var pausedObject = new GameObject("ros2_paused_node_release");
+        pausedObject.transform.SetParent(rosObject.transform);
+        var pausedRos2Unity = pausedObject.AddComponent<ROS2UnityComponent>();
+        ROS2Node node = pausedRos2Unity.CreateNode("r2fu_test_timescale_release");
+        var actionEntered = new ManualResetEventSlim();
+        var releaseAction = new ManualResetEventSlim();
+        pausedRos2Unity.RegisterExecutable(() =>
+        {
+            actionEntered.Set();
+            releaseAction.Wait();
+        });
+
+        try
+        {
+            yield return WaitUntil(() => actionEntered.IsSet);
+            Assert.That(actionEntered.IsSet, Is.True, "executor action did not run at timeScale 0");
+            Assert.That(pausedRos2Unity.TryRemoveNode(node), Is.True);
+            releaseAction.Set();
+            yield return WaitUntil(() => IsDisposed(node));
+            Assert.That(IsDisposed(node), Is.True, "deferred node release did not complete at timeScale 0");
+        }
+        finally
+        {
+            releaseAction.Set();
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator InternalPubSubRoundTripsUtf8()
+    {
+        ROS2Node node = ros2Unity.CreateNode("r2fu_test_utf8");
+        string expected = "汉字-こんにちは-🚀";
+        object receivedMutex = new object();
+        string received = null;
+        node.CreateSubscription<std_msgs.msg.String>(
+            "r2fu_test/utf8", message =>
+            {
+                lock (receivedMutex)
+                {
+                    received = message.Data;
+                }
+            });
+        var publisher = node.CreatePublisher<std_msgs.msg.String>("r2fu_test/utf8");
+
+        for (int frame = 0; frame < 60; frame++)
+        {
+            var message = new std_msgs.msg.String { Data = expected };
+            publisher.Publish(message);
+            message.Dispose();
+            yield return null;
+            lock (receivedMutex)
+            {
+                if (received != null)
+                {
+                    break;
+                }
+            }
+        }
+
+        lock (receivedMutex)
+        {
+            Assert.That(received, Is.EqualTo(expected));
+        }
+    }
+
+    [UnityTest]
     public IEnumerator SensorPublishesAfterCreatingParticipants()
     {
         ROS2Node node = ros2Unity.CreateNode("r2fu_test_sensor_pub");
@@ -143,6 +212,36 @@ public class LifecyclePlayModeTests
         Assert.That(sensor.Acquired.Count, Is.GreaterThan(1));
         Assert.That(AllDisposed(sensor), Is.True, "undisposed readings remain");
         Assert.That(sensor.DestroyHookCalls, Is.EqualTo(1));
+    }
+
+    [UnityTest]
+    public IEnumerator SensorKeepsInFlightReadingAliveUntilPublishReturns()
+    {
+        ROS2Node node = ros2Unity.CreateNode("r2fu_test_sensor_inflight");
+        TestPressureSensor sensor = CreateSensor();
+        sensor.CreateROSParticipants(ros2Unity, node, "r2fu_test");
+        IPublisherBase publisher = CurrentPublisher(sensor);
+        object publisherMutex = typeof(Publisher<sensor_msgs.msg.FluidPressure>)
+            .GetField("mutex", BindingFlags.Instance | BindingFlags.NonPublic)
+            .GetValue(publisher);
+        Monitor.Enter(publisherMutex);
+        try
+        {
+            yield return WaitUntil(() => ActivePublishCalls(sensor) > 0);
+            Assert.That(ActivePublishCalls(sensor), Is.GreaterThan(0), "publish did not enter the blocked call");
+            sensor.enabled = false;
+            yield return null;
+            Assert.That(publisher.IsDisposed, Is.False, "publisher was disposed while Publish was blocked");
+            Assert.That(HasUndisposedReading(sensor), Is.True, "in-flight reading was disposed too early");
+        }
+        finally
+        {
+            Monitor.Exit(publisherMutex);
+        }
+
+        yield return WaitUntil(() => publisher.IsDisposed && AllDisposed(sensor));
+        Assert.That(publisher.IsDisposed, Is.True, "publisher was not disposed after Publish returned");
+        Assert.That(AllDisposed(sensor), Is.True, "reading remained undisposed after Publish returned");
     }
 
     [UnityTest]
@@ -226,6 +325,50 @@ public class LifecyclePlayModeTests
             }
         }
         return true;
+    }
+
+    private static bool HasUndisposedReading(TestPressureSensor sensor)
+    {
+        lock (sensor.Acquired)
+        {
+            foreach (var reading in sensor.Acquired)
+            {
+                if (!reading.IsDisposed)
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static int ActivePublishCalls(TestPressureSensor sensor)
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        Type sensorType = typeof(Sensor<sensor_msgs.msg.FluidPressure>);
+        FieldInfo mutexField = sensorType.GetField("readingsMutex", flags);
+        FieldInfo ownershipField = sensorType.GetField("publisherOwnership", flags);
+        if (mutexField == null || ownershipField == null)
+        {
+            return -1;
+        }
+        object readingsMutex = mutexField.GetValue(sensor);
+        lock (readingsMutex)
+        {
+            object ownership = ownershipField.GetValue(sensor);
+            if (ownership == null)
+            {
+                return 0;
+            }
+            return (int)ownership.GetType().GetProperty("ActiveCalls", flags).GetValue(ownership);
+        }
+    }
+
+    private static bool IsDisposed(ROS2Node node)
+    {
+        return (bool)typeof(ROS2Node)
+            .GetProperty("IsDisposed", BindingFlags.Instance | BindingFlags.NonPublic)
+            .GetValue(node);
     }
 
     // Reads the sensor's live publisher from either field layout: publisherOwnership (Plan30 B2) or publisher (before B2).

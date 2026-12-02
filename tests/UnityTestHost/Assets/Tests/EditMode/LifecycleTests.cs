@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Diagnostics;
+using System.Reflection;
 using NUnit.Framework;
 using ROS2;
 using UnityEditor;
@@ -21,6 +22,22 @@ public class LifecycleTests
             previousSeconds = seconds;
             previousNanoseconds = nanoseconds;
         }
+    }
+
+    [Test]
+    public void DotnetTimeSourceClampsBackwardResynchronization()
+    {
+        var source = new DotnetTimeSource();
+        source.GetTime(out int previousSeconds, out uint previousNanoseconds);
+        long previous = previousSeconds * 1000000000L + previousNanoseconds;
+
+        FieldInfo startField = typeof(DotnetTimeSource).GetField(
+            "systemTimeIntervalStart", BindingFlags.Instance | BindingFlags.NonPublic);
+        startField.SetValue(source, 0.0);
+
+        source.GetTime(out int seconds, out uint nanoseconds);
+        long current = seconds * 1000000000L + nanoseconds;
+        Assert.That(current, Is.GreaterThanOrEqualTo(previous));
     }
 
     [Test]
@@ -50,7 +67,8 @@ public class LifecycleTests
     {
         var live = new ROS2UnityCore();
         Assert.That(live.Ok(), Is.True);
-
+        ROS2Node liveNode = live.CreateNode("r2fu_reload_graph");
+        liveNode.CreatePublisher<std_msgs.msg.String>("/r2fu_reload_graph_topic");
         EditorUtility.RequestScriptReload();
         yield return new WaitForDomainReload();
 
@@ -58,6 +76,25 @@ public class LifecycleTests
         try
         {
             Assert.That(afterReload.Ok(), Is.True);
+            ROS2Node afterReloadNode = afterReload.CreateNode("r2fu_reload_graph");
+            using (var publisher = afterReloadNode.CreatePublisher<std_msgs.msg.String>("/r2fu_reload_graph_topic"))
+            {
+                INode nativeNode = (INode)typeof(ROS2Node)
+                    .GetProperty("NativeNode", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .GetValue(afterReloadNode);
+                var deadline = Stopwatch.StartNew();
+                int publisherCount = 0;
+                while (deadline.Elapsed < System.TimeSpan.FromSeconds(5))
+                {
+                    publisherCount = nativeNode.CountPublishers("/r2fu_reload_graph_topic");
+                    if (publisherCount == 1)
+                    {
+                        break;
+                    }
+                    System.Threading.Thread.Sleep(100);
+                }
+                Assert.That(publisherCount, Is.EqualTo(1), "domain reload left duplicate graph participants");
+            }
         }
         finally
         {
