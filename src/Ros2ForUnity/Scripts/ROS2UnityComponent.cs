@@ -44,6 +44,7 @@ public class ROS2UnityComponent : MonoBehaviour
     private List<Action> executableActions;
     private HashSet<Action> executableActionSet;
     private readonly List<ROS2Node> pendingNodeDisposals = new List<ROS2Node>();
+    private readonly List<Func<bool>> pendingParticipantRemovals = new List<Func<bool>>();
     private int collectionVersion = 0;
     private int snapshotVersion = -1;
     private ROS2ExecutorSnapshot cachedSnapshot;
@@ -447,10 +448,59 @@ public class ROS2UnityComponent : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Keeps retrying a participant removal from Update() until it returns true, for owners such as a disabled or
+    /// destroyed Sensor that no longer get Update() themselves. Disposing the nodes also ends the removal.
+    /// </summary>
+    internal void DeferParticipantRemoval(Func<bool> removal)
+    {
+        lock (mutex)
+        {
+            pendingParticipantRemovals.Add(removal);
+        }
+    }
+
+    private void RetryPendingParticipantRemovals()
+    {
+        List<Func<bool>> pending;
+        lock (mutex)
+        {
+            if (pendingParticipantRemovals.Count == 0)
+                return;
+            pending = new List<Func<bool>>(pendingParticipantRemovals);
+            pendingParticipantRemovals.Clear();
+        }
+
+        foreach (Func<bool> removal in pending)
+        {
+            bool removed;
+            try
+            {
+                removed = removal();
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+                removed = false;
+            }
+
+            if (!removed)
+            {
+                lock (mutex)
+                {
+                    pendingParticipantRemovals.Add(removal);
+                }
+            }
+        }
+    }
+
     void Update()
     {
         if (IsLifecycleOwnerThread())
+        {
             RetryPendingNodeDisposals();
+            RetryPendingParticipantRemovals();
+        }
 
         ROS2UnityCore.RetryPendingShutdownsOnCurrentThread();
         if (runtimeShutdownRequested && IsLifecycleOwnerThread())

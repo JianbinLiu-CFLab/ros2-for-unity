@@ -1079,7 +1079,8 @@ internal class ROS2ForUnity : IDisposable
     private static void BeforeAssemblyReload()
     {
         ShutdownShared();
-        DateTime deadline = DateTime.UtcNow.AddMilliseconds(500);
+        // Best-effort retry window: a retry that stops the executor can wait longer than this on its own join timeout.
+        System.Diagnostics.Stopwatch elapsed = System.Diagnostics.Stopwatch.StartNew();
         while (true)
         {
             lock (initMutex)
@@ -1090,7 +1091,7 @@ internal class ROS2ForUnity : IDisposable
                     return;
                 }
             }
-            if (DateTime.UtcNow >= deadline)
+            if (elapsed.ElapsedMilliseconds >= 500)
             {
                 Debug.LogWarning("ROS2ForUnity: native shutdown did not finish before the assembly reload.");
                 return;
