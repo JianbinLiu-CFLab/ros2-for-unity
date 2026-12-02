@@ -27,6 +27,7 @@ public class PostInstallTests
             var second = Build(outputPath, scenePath);
             Assert.That(second.summary.result, Is.EqualTo(BuildResult.Succeeded), second.summary.ToString());
             Assert.That(File.Exists(Path.Combine(outputDirectory, "R2FU-B5_Data", "metadata_ros2_for_unity.xml")), Is.True);
+            Assert.That(File.Exists(Path.Combine(outputDirectory, "R2FU-B5_Data", "Plugins", "x86_64", "metadata_ros2cs.xml")), Is.True);
         }
         finally
         {
