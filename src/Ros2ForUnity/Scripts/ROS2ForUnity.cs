@@ -1051,6 +1051,7 @@ internal class ROS2ForUnity : IDisposable
 
         EditorApplication.playModeStateChanged += EditorPlayStateChanged;
         EditorApplication.quitting += ShutdownShared;
+        AssemblyReloadEvents.beforeAssemblyReload += BeforeAssemblyReload;
         editorHandlersRegistered = true;
     }
 
@@ -1063,6 +1064,7 @@ internal class ROS2ForUnity : IDisposable
 
         EditorApplication.playModeStateChanged -= EditorPlayStateChanged;
         EditorApplication.quitting -= ShutdownShared;
+        AssemblyReloadEvents.beforeAssemblyReload -= BeforeAssemblyReload;
         editorHandlersRegistered = false;
     }
 
@@ -1071,6 +1073,34 @@ internal class ROS2ForUnity : IDisposable
         if (change == PlayModeStateChange.ExitingPlayMode)
         {
             ShutdownShared();
+        }
+    }
+
+    private static void BeforeAssemblyReload()
+    {
+        ShutdownShared();
+        DateTime deadline = DateTime.UtcNow.AddMilliseconds(500);
+        while (true)
+        {
+            lock (initMutex)
+            {
+                if (lifecycleState == LifecycleState.Uninitialized
+                    || lifecycleState == LifecycleState.ShutdownFailed)
+                {
+                    return;
+                }
+            }
+            if (DateTime.UtcNow >= deadline)
+            {
+                Debug.LogWarning("ROS2ForUnity: native shutdown did not finish before the assembly reload.");
+                return;
+            }
+
+            // Update() cannot run while the main thread waits here, so drive the pending retries directly.
+            ROS2UnityCore.RetryPendingShutdownsOnCurrentThread();
+            RetryPendingShutdown();
+            RetryPendingNativeShutdown();
+            Thread.Sleep(10);
         }
     }
 #endif
