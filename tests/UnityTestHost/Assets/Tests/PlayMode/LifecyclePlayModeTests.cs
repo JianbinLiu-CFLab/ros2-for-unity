@@ -1,0 +1,194 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Threading;
+using NUnit.Framework;
+using ROS2;
+using UnityEngine;
+using UnityEngine.TestTools;
+using Object = UnityEngine.Object;
+
+public class TestPressureSensor : Sensor<sensor_msgs.msg.FluidPressure>
+{
+    public readonly List<sensor_msgs.msg.FluidPressure> Acquired = new List<sensor_msgs.msg.FluidPressure>();
+    public int DisableHookCalls;
+    public int DestroyHookCalls;
+
+    protected override bool HasNewData()
+    {
+        return true;
+    }
+
+    protected override sensor_msgs.msg.FluidPressure AcquireValue()
+    {
+        var reading = new sensor_msgs.msg.FluidPressure();
+        lock (Acquired)
+        {
+            Acquired.Add(reading);
+        }
+        return reading;
+    }
+
+    protected override void OnSensorDisable()
+    {
+        DisableHookCalls++;
+    }
+
+    protected override void OnSensorDestroy()
+    {
+        DestroyHookCalls++;
+    }
+}
+
+public class LifecyclePlayModeTests
+{
+    private const float TimeoutSeconds = 5.0f;
+    private GameObject rosObject;
+    private ROS2UnityComponent ros2Unity;
+
+    [UnitySetUp]
+    public IEnumerator SetUp()
+    {
+        Time.timeScale = 1.0f;
+        rosObject = new GameObject("ros2");
+        ros2Unity = rosObject.AddComponent<ROS2UnityComponent>();
+        yield return null;
+    }
+
+    [UnityTearDown]
+    public IEnumerator TearDown()
+    {
+        Time.timeScale = 1.0f;
+        if (rosObject != null)
+        {
+            Object.Destroy(rosObject);
+        }
+        yield return null;
+    }
+
+    [UnityTest]
+    public IEnumerator ExecutorRunsWhenTimeScaleIsZero()
+    {
+        // FixedUpdate never runs at timeScale 0, so the component must start its executor from Update.
+        Time.timeScale = 0.0f;
+        var pausedObject = new GameObject("ros2_paused");
+        pausedObject.transform.SetParent(rosObject.transform);
+        var pausedRos2Unity = pausedObject.AddComponent<ROS2UnityComponent>();
+        pausedRos2Unity.CreateNode("r2fu_test_timescale");
+        int calls = 0;
+        pausedRos2Unity.RegisterExecutable(() => Interlocked.Increment(ref calls));
+
+        yield return WaitUntil(() => Volatile.Read(ref calls) > 0);
+
+        Assert.That(Volatile.Read(ref calls), Is.GreaterThan(0), "executor did not run at timeScale 0");
+    }
+
+    [UnityTest]
+    public IEnumerator SensorPublishesAfterCreatingParticipants()
+    {
+        ROS2Node node = ros2Unity.CreateNode("r2fu_test_sensor_pub");
+        int received = 0;
+        using (var qos = new QualityOfServiceProfile(QosPresetProfile.SENSOR_DATA))
+        {
+            node.CreateSubscription<sensor_msgs.msg.FluidPressure>(
+                "r2fu_test/pressure", _ => Interlocked.Increment(ref received), qos);
+        }
+        TestPressureSensor sensor = CreateSensor();
+
+        sensor.CreateROSParticipants(ros2Unity, node, "r2fu_test");
+
+        Assert.That(sensor.publishing, Is.True);
+        yield return WaitUntil(() => Volatile.Read(ref received) > 0);
+        Assert.That(Volatile.Read(ref received), Is.GreaterThan(0), "no sensor message received");
+    }
+
+    [UnityTest]
+    public IEnumerator SensorRejectsSecondCreateAndAllowsCreateAfterDisable()
+    {
+        ROS2Node node = ros2Unity.CreateNode("r2fu_test_sensor_owner");
+        TestPressureSensor sensor = CreateSensor();
+        sensor.CreateROSParticipants(ros2Unity, node, "r2fu_test");
+        IPublisherBase firstPublisher = CurrentPublisher(sensor);
+        Assert.That(firstPublisher, Is.Not.Null);
+
+        Assert.Throws<InvalidOperationException>(() => sensor.CreateROSParticipants(ros2Unity, node, "r2fu_test"));
+
+        sensor.enabled = false;
+        yield return WaitUntil(() => firstPublisher.IsDisposed);
+        Assert.That(firstPublisher.IsDisposed, Is.True, "publisher was not removed from the node");
+        Assert.That(sensor.DisableHookCalls, Is.EqualTo(1));
+
+        sensor.enabled = true;
+        sensor.CreateROSParticipants(ros2Unity, node, "r2fu_test");
+        Assert.That(CurrentPublisher(sensor), Is.Not.Null.And.Not.SameAs(firstPublisher));
+    }
+
+    [UnityTest]
+    public IEnumerator SensorDisposesEveryReading()
+    {
+        ROS2Node node = ros2Unity.CreateNode("r2fu_test_sensor_dispose");
+        TestPressureSensor sensor = CreateSensor();
+        sensor.CreateROSParticipants(ros2Unity, node, "r2fu_test");
+
+        for (int frame = 0; frame < 30; frame++)
+        {
+            yield return null;
+        }
+
+        Object.Destroy(sensor.gameObject);
+        yield return null;
+        yield return WaitUntil(() => AllDisposed(sensor));
+
+        Assert.That(sensor.Acquired.Count, Is.GreaterThan(1));
+        Assert.That(AllDisposed(sensor), Is.True, "undisposed readings remain");
+        Assert.That(sensor.DestroyHookCalls, Is.EqualTo(1));
+    }
+
+    private TestPressureSensor CreateSensor()
+    {
+        var sensorObject = new GameObject("sensor");
+        sensorObject.transform.SetParent(rosObject.transform);
+        var sensor = sensorObject.AddComponent<TestPressureSensor>();
+        sensor.topicName = "pressure";
+        return sensor;
+    }
+
+    private static bool AllDisposed(TestPressureSensor sensor)
+    {
+        lock (sensor.Acquired)
+        {
+            foreach (var reading in sensor.Acquired)
+            {
+                if (!reading.IsDisposed)
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static IPublisherBase CurrentPublisher(TestPressureSensor sensor)
+    {
+        FieldInfo ownershipField = typeof(Sensor<sensor_msgs.msg.FluidPressure>)
+            .GetField("publisherOwnership", BindingFlags.Instance | BindingFlags.NonPublic);
+        object ownership = ownershipField?.GetValue(sensor);
+        if (ownership == null)
+        {
+            return null;
+        }
+        return (IPublisherBase)ownership.GetType()
+            .GetProperty("Publisher", BindingFlags.Instance | BindingFlags.NonPublic)
+            .GetValue(ownership);
+    }
+
+    private static IEnumerator WaitUntil(Func<bool> condition)
+    {
+        float deadline = Time.realtimeSinceStartup + TimeoutSeconds;
+        while (!condition() && Time.realtimeSinceStartup < deadline)
+        {
+            yield return null;
+        }
+    }
+}

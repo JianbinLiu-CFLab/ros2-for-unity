@@ -2,6 +2,7 @@
 #
 # Modifications by Jianbin Liu:
 # - Ignored the local .tmp workspace scratch directory.
+# - Ignored generated Unity test host files.
 #
 install
 log
@@ -14,3 +15,13 @@ src/Ros2ForUnity/Plugins
 !src/Ros2ForUnity/Plugins/.gitkeep
 /tests/ShutdownLifecycle/bin/
 /tests/ShutdownLifecycle/obj/
+/tests/UnityTestHost/Assets/Ros2ForUnity/
+/tests/UnityTestHost/Assets/Ros2ForUnity.meta
+/tests/UnityTestHost/.asset-extract/
+/tests/UnityTestHost/Library/
+/tests/UnityTestHost/Logs/
+/tests/UnityTestHost/Temp/
+/tests/UnityTestHost/UserSettings/
+/tests/UnityTestHost/*.log
+/tests/UnityTestHost/test-input.json
+/tests/UnityTestHost/test-results-*.xml
