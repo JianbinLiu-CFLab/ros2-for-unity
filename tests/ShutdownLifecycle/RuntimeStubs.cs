@@ -200,4 +200,9 @@ namespace UnityEditor
 
         internal static void ExitPlayMode() => playModeStateChanged?.Invoke(PlayModeStateChange.ExitingPlayMode);
     }
+
+    internal static class AssemblyReloadEvents
+    {
+        internal static event Action beforeAssemblyReload { add { } remove { } }
+    }
 }

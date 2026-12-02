@@ -145,6 +145,65 @@ public class LifecyclePlayModeTests
         Assert.That(sensor.DestroyHookCalls, Is.EqualTo(1));
     }
 
+    [UnityTest]
+    public IEnumerator SensorPublisherRemovalCompletesAfterDisableWithBusySpinGate()
+    {
+        yield return AssertPublisherRemovedAfterSpinGateRelease(sensor => sensor.enabled = false);
+    }
+
+    [UnityTest]
+    public IEnumerator SensorPublisherRemovalCompletesAfterDestroyWithBusySpinGate()
+    {
+        yield return AssertPublisherRemovedAfterSpinGateRelease(sensor => Object.Destroy(sensor.gameObject));
+    }
+
+    [UnityTest]
+    public IEnumerator SensorPublisherRemovalCompletesWhenComponentIsAlsoDisabled()
+    {
+        // Deactivating the shared parent disables the sensor and ROS2UnityComponent, so neither gets Update().
+        yield return AssertPublisherRemovedAfterSpinGateRelease(sensor => rosObject.SetActive(false));
+    }
+
+    // Holds the node's spin gate on another thread, so RemovePublisher times out while the sensor releases its
+    // participants. The released sensor gets no Update(), so only ROS2UnityComponent can finish the removal.
+    private IEnumerator AssertPublisherRemovedAfterSpinGateRelease(Action<TestPressureSensor> releaseSensor)
+    {
+        ROS2Node node = ros2Unity.CreateNode("r2fu_test_sensor_gate");
+        TestPressureSensor sensor = CreateSensor();
+        sensor.CreateROSParticipants(ros2Unity, node, "r2fu_test");
+        IPublisherBase publisher = CurrentPublisher(sensor);
+        object spinGate = typeof(ROS2Node).GetField("spinGate", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(node);
+        Assert.That(spinGate, Is.Not.Null, "node has no spin gate");
+
+        var gateHeld = new ManualResetEventSlim();
+        var gateRelease = new ManualResetEventSlim();
+        var holder = new Thread(() =>
+        {
+            lock (spinGate)
+            {
+                gateHeld.Set();
+                gateRelease.Wait();
+            }
+        });
+        holder.Start();
+        try
+        {
+            Assert.That(gateHeld.Wait(TimeSpan.FromSeconds(TimeoutSeconds)), Is.True, "could not take the spin gate");
+            releaseSensor(sensor);
+            yield return null;
+            yield return null;
+            Assert.That(publisher.IsDisposed, Is.False, "publisher was removed while the spin gate was held");
+        }
+        finally
+        {
+            gateRelease.Set();
+            holder.Join();
+        }
+
+        yield return WaitUntil(() => publisher.IsDisposed);
+        Assert.That(publisher.IsDisposed, Is.True, "publisher was not removed after the spin gate was released");
+    }
+
     private TestPressureSensor CreateSensor()
     {
         var sensorObject = new GameObject("sensor");

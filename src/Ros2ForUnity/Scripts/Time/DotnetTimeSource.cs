@@ -39,6 +39,8 @@ public class DotnetTimeSource : ITimeSource
     private readonly object mutex = new object();
 
     private double systemTimeIntervalStart = 0;
+    private bool hasLastReading;
+    private long lastReadingNanoseconds;
 
     private double TotalSystemTimeSeconds()
     {
@@ -76,6 +78,15 @@ public class DotnetTimeSource : ITimeSource
             }
             
             TimeUtils.TimeFromTotalSeconds(systemTimeIntervalStart + timeOffset, out seconds, out nanoseconds);
+            long readingNanoseconds = (long)seconds * 1000000000L + nanoseconds;
+            if (hasLastReading && readingNanoseconds < lastReadingNanoseconds)
+            {
+                readingNanoseconds = lastReadingNanoseconds;
+                seconds = (int)(readingNanoseconds / 1000000000L);
+                nanoseconds = (uint)(readingNanoseconds % 1000000000L);
+            }
+            lastReadingNanoseconds = readingNanoseconds;
+            hasLastReading = true;
         }
         return true;
     }

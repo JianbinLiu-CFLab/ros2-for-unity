@@ -1,6 +1,6 @@
 // Copyright 2019-2021 Robotec.ai.
-// Modifications Copyright (c) 2026 Jianbin Liu and Unity2Foxglove contributors.
-// U2F-LOCAL-PATCH: keep executor shutdown bounded and preserve nodes when the executor cannot stop cleanly.
+// Modifications Copyright (c) 2026 Jianbin Liu.
+// Local patch: keep executor shutdown bounded and preserve nodes when the executor cannot stop cleanly.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -44,6 +44,7 @@ public class ROS2UnityComponent : MonoBehaviour
     private List<Action> executableActions;
     private HashSet<Action> executableActionSet;
     private readonly List<ROS2Node> pendingNodeDisposals = new List<ROS2Node>();
+    private readonly List<Func<bool>> pendingParticipantRemovals = new List<Func<bool>>();
     private int collectionVersion = 0;
     private int snapshotVersion = -1;
     private ROS2ExecutorSnapshot cachedSnapshot;
@@ -396,6 +397,10 @@ public class ROS2UnityComponent : MonoBehaviour
             executingSnapshot = null;
             Monitor.PulseAll(mutex);
         }
+
+        // The executor keeps running while this component is disabled and gets no Update(), so it also drives the
+        // pending removals here, after SpinOnce has released the spin gate.
+        RetryPendingParticipantRemovals();
     }
 
     private void OnExecutorStopped()
@@ -447,10 +452,60 @@ public class ROS2UnityComponent : MonoBehaviour
         }
     }
 
-    void FixedUpdate()
+    /// <summary>
+    /// Keeps retrying a participant removal from Update() and from the executor thread until it returns true, for
+    /// owners such as a disabled or destroyed Sensor that no longer get Update() themselves. Disposing the nodes also
+    /// ends the removal.
+    /// </summary>
+    internal void DeferParticipantRemoval(Func<bool> removal)
+    {
+        lock (mutex)
+        {
+            pendingParticipantRemovals.Add(removal);
+        }
+    }
+
+    private void RetryPendingParticipantRemovals()
+    {
+        List<Func<bool>> pending;
+        lock (mutex)
+        {
+            if (pendingParticipantRemovals.Count == 0)
+                return;
+            pending = new List<Func<bool>>(pendingParticipantRemovals);
+            pendingParticipantRemovals.Clear();
+        }
+
+        foreach (Func<bool> removal in pending)
+        {
+            bool removed;
+            try
+            {
+                removed = removal();
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+                removed = false;
+            }
+
+            if (!removed)
+            {
+                lock (mutex)
+                {
+                    pendingParticipantRemovals.Add(removal);
+                }
+            }
+        }
+    }
+
+    void Update()
     {
         if (IsLifecycleOwnerThread())
+        {
             RetryPendingNodeDisposals();
+            RetryPendingParticipantRemovals();
+        }
 
         ROS2UnityCore.RetryPendingShutdownsOnCurrentThread();
         if (runtimeShutdownRequested && IsLifecycleOwnerThread())
