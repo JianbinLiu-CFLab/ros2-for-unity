@@ -91,7 +91,49 @@ copy_find_batch() {
   find "$source_dir" -maxdepth 1 "$@" -exec cp -L -t "$destination_dir" {} +
 }
 
+canonical_dir() {
+  (cd -P -- "$1" 2>/dev/null && pwd -P)
+}
+
+# Succeeds only when no existing component of path below base is a symbolic link.
+path_has_no_link_below() {
+  local base="$1"
+  local path="$2"
+  local parent
+  while [[ "$path" != "$base" ]]; do
+    if [[ -L "$path" ]]; then
+      return 1
+    fi
+    parent=$(dirname -- "$path")
+    if [[ "$parent" == "$path" ]]; then
+      return 1
+    fi
+    path="$parent"
+  done
+}
+
 remove_deployed_plugin_outputs() {
+  if [[ "$(basename -- "$pluginDir")" != "Plugins" ]]; then
+    echo "Refusing to delete plugin outputs because '$pluginDir' is not a Plugins directory." >&2
+    return 1
+  fi
+  # Without asset metadata (first build), only the repository staging asset may be cleaned, and only when no
+  # link redirects the staging path. SCRIPTPATH is already physical.
+  local stagingAssetRoot="$SCRIPTPATH/install/asset/Ros2ForUnity"
+  if [[ ! -f "$assetRoot/metadata_ros2_for_unity.xml" ]] &&
+     ! { [[ "$(canonical_dir "$assetRoot")" == "$stagingAssetRoot" ]] &&
+         path_has_no_link_below "$SCRIPTPATH" "$stagingAssetRoot"; }; then
+    echo "Refusing to delete plugin outputs because '$assetRoot' is not a Ros2ForUnity asset." >&2
+    return 1
+  fi
+  # All targets are derived from the asset's parent, so a link on the asset root or below it would make the
+  # deleted paths differ from the validated asset.
+  if ! path_has_no_link_below "$assetInstallRoot" "$nativePluginDir" ||
+     ! path_has_no_link_below "$assetInstallRoot" "$legacyNestedStreamingAssets" ||
+     ! path_has_no_link_below "$assetInstallRoot" "$streamingAssetsShareDestination"; then
+    echo "Refusing to delete plugin outputs because a cleanup target path contains a symbolic link." >&2
+    return 1
+  fi
   # Remove both the current native output and the legacy nested StreamingAssets layout from older builds.
   rm -rf "$nativePluginDir" "$streamingAssetsShareDestination" "$legacyNestedStreamingAssets" || return
   find "$pluginDir" -maxdepth 1 -type f \( -name "*.dll" -o -name "metadata_ros2cs.xml" \) -delete || return

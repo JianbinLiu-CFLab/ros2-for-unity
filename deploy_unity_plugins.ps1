@@ -88,12 +88,60 @@ function Copy-FilesWithRobocopy {
     $global:LASTEXITCODE = 0
 }
 
+# Returns true only when no existing component of Path below Base is a symbolic link or junction.
+function Test-NoReparsePointBelow {
+    param(
+        [Parameter(Mandatory=$true)][string]$Base,
+        [Parameter(Mandatory=$true)][string]$Path
+    )
+
+    $basePath = [System.IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Base)).TrimEnd('\', '/')
+    $current = [System.IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)).TrimEnd('\', '/')
+    while (-not [string]::Equals($current, $basePath, [System.StringComparison]::OrdinalIgnoreCase)) {
+        $item = Get-Item -LiteralPath $current -Force -ErrorAction SilentlyContinue
+        if ($null -ne $item -and ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+            return $false
+        }
+        $current = [System.IO.Path]::GetDirectoryName($current)
+        if ([string]::IsNullOrEmpty($current)) {
+            return $false
+        }
+    }
+    return $true
+}
+
 function Remove-DeployedPluginOutputs {
     param(
         [Parameter(Mandatory=$true)][string]$PluginDir,
+        [Parameter(Mandatory=$true)][string]$AssetRoot,
         [Parameter(Mandatory=$true)][string]$NativePluginDir,
-        [Parameter(Mandatory=$true)][string]$StreamingAssetsShareDestination
+        [Parameter(Mandatory=$true)][string]$StreamingAssetsShareDestination,
+        [Parameter(Mandatory=$true)][string]$LegacyNestedStreamingAssets
     )
+
+    if ((Split-Path -Leaf $PluginDir.TrimEnd('\', '/')) -ne "Plugins") {
+        throw "Refusing to delete plugin outputs because '$PluginDir' is not a Plugins directory."
+    }
+
+    # Without asset metadata (first build), only the repository staging asset may be cleaned, and only when no
+    # link or junction redirects the staging path.
+    $sentinel = Join-Path -Path $AssetRoot -ChildPath "metadata_ros2_for_unity.xml"
+    $stagingAssetRoot = [System.IO.Path]::GetFullPath((Join-Path -Path $scriptPath -ChildPath "install\asset\Ros2ForUnity"))
+    $fullAssetRoot = [System.IO.Path]::GetFullPath((Resolve-Path -LiteralPath $AssetRoot).ProviderPath)
+    if (-not (Test-Path -LiteralPath $sentinel -PathType Leaf) -and
+        -not ([string]::Equals($fullAssetRoot.TrimEnd('\', '/'), $stagingAssetRoot.TrimEnd('\', '/'), [System.StringComparison]::OrdinalIgnoreCase) -and
+              (Test-NoReparsePointBelow -Base $scriptPath -Path $stagingAssetRoot))) {
+        throw "Refusing to delete plugin outputs because '$AssetRoot' is not a Ros2ForUnity asset."
+    }
+
+    # All targets are derived from the asset's parent, so a link or junction on the asset root or below it would make
+    # the deleted paths differ from the validated asset.
+    $assetInstallRoot = Split-Path -Parent $AssetRoot
+    if (-not (Test-NoReparsePointBelow -Base $assetInstallRoot -Path $NativePluginDir) -or
+        -not (Test-NoReparsePointBelow -Base $assetInstallRoot -Path $LegacyNestedStreamingAssets) -or
+        -not (Test-NoReparsePointBelow -Base $assetInstallRoot -Path $StreamingAssetsShareDestination)) {
+        throw "Refusing to delete plugin outputs because a cleanup target path contains a symbolic link or junction."
+    }
 
     if (Test-Path -LiteralPath $NativePluginDir) {
         Remove-Item -LiteralPath $NativePluginDir -Recurse -Force
@@ -338,8 +386,10 @@ try {
         Invoke-Timed "stale plugin cleanup" {
             Remove-DeployedPluginOutputs `
                 -PluginDir $pluginDir `
+                -AssetRoot $assetRoot `
                 -NativePluginDir $windowsPluginDir `
-                -StreamingAssetsShareDestination $streamingAssetsShareDestination
+                -StreamingAssetsShareDestination $streamingAssetsShareDestination `
+                -LegacyNestedStreamingAssets $legacyNestedStreamingAssets
             # Remove the old nested asset-local StreamingAssets shape; current builds use install/asset/StreamingAssets.
             if (Test-Path -LiteralPath $legacyNestedStreamingAssets) {
                 Remove-Item -LiteralPath $legacyNestedStreamingAssets -Recurse -Force
