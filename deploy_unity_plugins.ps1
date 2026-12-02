@@ -91,9 +91,15 @@ function Copy-FilesWithRobocopy {
 function Remove-DeployedPluginOutputs {
     param(
         [Parameter(Mandatory=$true)][string]$PluginDir,
+        [Parameter(Mandatory=$true)][string]$AssetRoot,
         [Parameter(Mandatory=$true)][string]$NativePluginDir,
         [Parameter(Mandatory=$true)][string]$StreamingAssetsShareDestination
     )
+
+    $sentinel = Join-Path -Path $AssetRoot -ChildPath "metadata_ros2_for_unity.xml"
+    if (-not (Test-Path -LiteralPath $sentinel) -and (Split-Path -Leaf $AssetRoot) -ne "Ros2ForUnity") {
+        throw "Refusing to delete plugin outputs because '$AssetRoot' is not a Ros2ForUnity asset."
+    }
 
     if (Test-Path -LiteralPath $NativePluginDir) {
         Remove-Item -LiteralPath $NativePluginDir -Recurse -Force
@@ -338,6 +344,7 @@ try {
         Invoke-Timed "stale plugin cleanup" {
             Remove-DeployedPluginOutputs `
                 -PluginDir $pluginDir `
+                -AssetRoot $assetRoot `
                 -NativePluginDir $windowsPluginDir `
                 -StreamingAssetsShareDestination $streamingAssetsShareDestination
             # Remove the old nested asset-local StreamingAssets shape; current builds use install/asset/StreamingAssets.

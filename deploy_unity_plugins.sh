@@ -92,6 +92,10 @@ copy_find_batch() {
 }
 
 remove_deployed_plugin_outputs() {
+  if [[ ! -f "$assetRoot/metadata_ros2_for_unity.xml" && "$(basename "$assetRoot")" != "Ros2ForUnity" ]]; then
+    echo "Refusing to delete plugin outputs because '$assetRoot' is not a Ros2ForUnity asset." >&2
+    return 1
+  fi
   # Remove both the current native output and the legacy nested StreamingAssets layout from older builds.
   rm -rf "$nativePluginDir" "$streamingAssetsShareDestination" "$legacyNestedStreamingAssets" || return
   find "$pluginDir" -maxdepth 1 -type f \( -name "*.dll" -o -name "metadata_ros2cs.xml" \) -delete || return
