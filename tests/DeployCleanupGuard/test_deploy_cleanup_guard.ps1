@@ -27,12 +27,8 @@ function Get-Layout([string]$Plugins) {
 
 function New-Outputs([string]$Plugins) {
     $l = Get-Layout $Plugins
-    New-Item -ItemType Directory -Path $l.Plugins, $l.Share, $l.Legacy -Force | Out-Null
-    if (-not (Test-Path -LiteralPath $l.Native)) {
-        New-Item -ItemType Directory -Path $l.Native -Force | Out-Null
-        New-Item -ItemType File -Path (Join-Path $l.Native "native.dll") -Force | Out-Null
-    }
-    foreach ($f in @((Join-Path $l.Plugins "managed.dll"), (Join-Path $l.Plugins "metadata_ros2cs.xml"),
+    New-Item -ItemType Directory -Path $l.Native, $l.Share, $l.Legacy -Force | Out-Null
+    foreach ($f in @((Join-Path $l.Native "native.dll"), (Join-Path $l.Plugins "managed.dll"), (Join-Path $l.Plugins "metadata_ros2cs.xml"),
                      (Join-Path $l.Plugins "user.txt"), (Join-Path $l.Share "index"), (Join-Path $l.Legacy "legacy"))) {
         New-Item -ItemType File -Path $f -Force | Out-Null
     }
@@ -43,6 +39,7 @@ function Test-OutputsPresent([string]$Plugins) {
     return (Test-Path -LiteralPath (Join-Path $l.Plugins "managed.dll")) -and
            (Test-Path -LiteralPath (Join-Path $l.Plugins "metadata_ros2cs.xml")) -and
            (Test-Path -LiteralPath (Join-Path $l.Plugins "user.txt")) -and
+           (Test-Path -LiteralPath (Join-Path $l.Native "native.dll")) -and
            (Test-Path -LiteralPath (Join-Path $l.Share "index")) -and
            (Test-Path -LiteralPath (Join-Path $l.Legacy "legacy"))
 }
@@ -57,10 +54,10 @@ function Test-OutputsRemoved([string]$Plugins) {
            -not (Test-Path -LiteralPath $l.Legacy)
 }
 
-function Invoke-Deploy([string]$Plugins) {
+function Invoke-Deploy([string]$Plugins, [string]$Script = $deploy) {
     # Windows PowerShell turns child stderr into terminating errors under Stop.
     $ErrorActionPreference = "Continue"
-    return (& $shell -NoProfile -ExecutionPolicy Bypass -File $deploy $Plugins (Join-Path $work "missing-install") 2>&1 | Out-String)
+    return (& $shell -NoProfile -ExecutionPolicy Bypass -File $Script $Plugins (Join-Path $work "missing-install") 2>&1 | Out-String)
 }
 
 function Write-Result([string]$Name, [bool]$Ok, [string]$Output) {
@@ -78,9 +75,21 @@ function Assert-Allowed([string]$Name, [string]$Plugins) {
     Write-Result $Name ((-not ($output -match "Refusing")) -and (Test-OutputsRemoved $Plugins)) $output
 }
 
-function Assert-Refused([string]$Name, [string]$Plugins, [scriptblock]$Extra = { $true }) {
-    $output = Invoke-Deploy $Plugins
-    Write-Result $Name (($output -match "Refusing") -and (Test-OutputsPresent $Plugins) -and (& $Extra)) $output
+function Assert-Refused([string]$Name, [string]$Plugins, [string]$Script = $deploy) {
+    $output = Invoke-Deploy $Plugins $Script
+    Write-Result $Name (($output -match "Refusing") -and (Test-OutputsPresent $Plugins)) $output
+}
+
+# Seeds through the junction, so the files reached through it must survive a refused cleanup.
+function Assert-RefusedThroughJunction([string]$Name, [string]$Link, [string]$Target, [string]$Plugins, [string]$Script = $deploy) {
+    New-Item -ItemType Directory -Path $Target, (Split-Path -Parent $Link) -Force | Out-Null
+    New-Item -ItemType Junction -Path $Link -Target $Target | Out-Null
+    New-Outputs $Plugins
+    Assert-Refused $Name $Plugins $Script
+}
+
+function New-Metadata([string]$Asset) {
+    New-Item -ItemType File -Path (Join-Path $Asset "metadata_ros2_for_unity.xml") -Force | Out-Null
 }
 
 try {
@@ -111,15 +120,27 @@ try {
     New-Item -ItemType Directory -Path (Join-Path $work "e\Assets\Ros2ForUnity\metadata_ros2_for_unity.xml") | Out-Null
     Assert-Refused "metadata path is a directory" $metadataDir
 
-    $outside = Join-Path $work "outside"
-    New-Item -ItemType Directory -Path $outside | Out-Null
-    New-Item -ItemType File -Path (Join-Path $outside "keep.dll") | Out-Null
-    $linked = Join-Path $work "f\Assets\Ros2ForUnity\Plugins"
-    New-Item -ItemType Directory -Path (Join-Path $linked "Windows") -Force | Out-Null
-    New-Item -ItemType File -Path (Join-Path $work "f\Assets\Ros2ForUnity\metadata_ros2_for_unity.xml") | Out-Null
-    New-Item -ItemType Junction -Path (Join-Path $linked "Windows\x86_64") -Target $outside | Out-Null
-    New-Outputs $linked
-    Assert-Refused "native directory is a junction" $linked { Test-Path -LiteralPath (Join-Path $outside "keep.dll") }
+    New-Metadata (Join-Path $work "f\Assets\Ros2ForUnity")
+    Assert-RefusedThroughJunction "native directory is a junction" `
+        (Join-Path $work "f\Assets\Ros2ForUnity\Plugins\Windows\x86_64") (Join-Path $work "outside-f") `
+        (Join-Path $work "f\Assets\Ros2ForUnity\Plugins")
+
+    New-Metadata (Join-Path $work "g\Assets\Ros2ForUnity")
+    Assert-RefusedThroughJunction "native platform parent is a junction" `
+        (Join-Path $work "g\Assets\Ros2ForUnity\Plugins\Windows") (Join-Path $work "outside-g") `
+        (Join-Path $work "g\Assets\Ros2ForUnity\Plugins")
+
+    New-Metadata (Join-Path $work "h\Assets\Ros2ForUnity")
+    Assert-RefusedThroughJunction "shared StreamingAssets parent is a junction" `
+        (Join-Path $work "h\Assets\StreamingAssets") (Join-Path $work "outside-h") `
+        (Join-Path $work "h\Assets\Ros2ForUnity\Plugins")
+
+    $redirectedRepo = Join-Path $work "redirected-repo"
+    New-Item -ItemType Directory -Path $redirectedRepo | Out-Null
+    Copy-Item -LiteralPath (Join-Path $repoRoot "deploy_unity_plugins.ps1") -Destination $redirectedRepo
+    Assert-RefusedThroughJunction "first build staging asset is a junction" `
+        (Join-Path $redirectedRepo "install\asset\Ros2ForUnity") (Join-Path $work "outside-i\Ros2ForUnity") `
+        (Join-Path $redirectedRepo "install\asset\Ros2ForUnity\Plugins") (Join-Path $redirectedRepo "deploy_unity_plugins.ps1")
 }
 finally {
     Get-ChildItem -LiteralPath $work -Recurse -Force -Attributes ReparsePoint -ErrorAction SilentlyContinue |

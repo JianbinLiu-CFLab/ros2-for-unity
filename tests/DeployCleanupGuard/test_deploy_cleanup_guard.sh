@@ -17,12 +17,8 @@ seed() {
   local plugins="$1" asset install
   asset="$(dirname "$plugins")"
   install="$(dirname "$asset")"
-  mkdir -p "$plugins" "$install/StreamingAssets/Ros2ForUnity/share" "$asset/StreamingAssets"
-  if [[ ! -e "$plugins/Linux/x86_64" ]]; then
-    mkdir -p "$plugins/Linux/x86_64"
-    touch "$plugins/Linux/x86_64/native.so"
-  fi
-  touch "$plugins/managed.dll" "$plugins/metadata_ros2cs.xml" "$plugins/user.txt" \
+  mkdir -p "$plugins/Linux/x86_64" "$install/StreamingAssets/Ros2ForUnity/share" "$asset/StreamingAssets"
+  touch "$plugins/Linux/x86_64/native.so" "$plugins/managed.dll" "$plugins/metadata_ros2cs.xml" "$plugins/user.txt" \
     "$install/StreamingAssets/Ros2ForUnity/share/index" "$asset/StreamingAssets/legacy"
 }
 
@@ -31,7 +27,8 @@ outputs_present() {
   asset="$(dirname "$plugins")"
   install="$(dirname "$asset")"
   [[ -f "$plugins/managed.dll" && -f "$plugins/metadata_ros2cs.xml" && -f "$plugins/user.txt" &&
-     -f "$install/StreamingAssets/Ros2ForUnity/share/index" && -f "$asset/StreamingAssets/legacy" ]]
+     -f "$plugins/Linux/x86_64/native.so" && -f "$install/StreamingAssets/Ros2ForUnity/share/index" &&
+     -f "$asset/StreamingAssets/legacy" ]]
 }
 
 outputs_removed() {
@@ -44,7 +41,7 @@ outputs_removed() {
 }
 
 run_deploy() {
-  "$fake_repo/deploy_unity_plugins.sh" "$1" "$work/missing-install" 2>&1 || true
+  "${2:-$fake_repo}/deploy_unity_plugins.sh" "$1" "$work/missing-install" 2>&1 || true
 }
 
 report() {
@@ -100,20 +97,35 @@ seed "$metadata_dir"
 mkdir -p "$work/e/Assets/Ros2ForUnity/metadata_ros2_for_unity.xml"
 expect_refused "metadata path is a directory" "$metadata_dir"
 
-outside="$work/outside"
-mkdir -p "$outside" "$work/f/Assets/Ros2ForUnity/Plugins/Linux"
-touch "$outside/keep.so" "$work/f/Assets/Ros2ForUnity/metadata_ros2_for_unity.xml"
-if ln -s "$outside" "$work/f/Assets/Ros2ForUnity/Plugins/Linux/x86_64" 2>/dev/null &&
-   [[ -L "$work/f/Assets/Ros2ForUnity/Plugins/Linux/x86_64" ]]; then
-  linked="$work/f/Assets/Ros2ForUnity/Plugins"
-  seed "$linked"
-  output="$(run_deploy "$linked")"
-  ok=no
-  if grep -q "Refusing" <<<"$output" && outputs_present "$linked" && [[ -f "$outside/keep.so" ]]; then ok=yes; fi
-  report "native directory is a symbolic link" "$ok" "$output"
-else
-  echo "SKIP native directory is a symbolic link (symbolic links are not available)"
-fi
+# Each link case seeds through the link, so the files reached through it must survive a refused cleanup.
+expect_refused_through_link() {
+  local name="$1" link="$2" target="$3" plugins="$4" repo="${5:-$fake_repo}" output ok=no
+  mkdir -p "$target" "$(dirname "$link")"
+  if ! ln -s "$target" "$link" 2>/dev/null || [[ ! -L "$link" ]]; then
+    echo "SKIP $name (symbolic links are not available)"
+    return
+  fi
+  seed "$plugins"
+  output="$(run_deploy "$plugins" "$repo")"
+  if grep -q "Refusing" <<<"$output" && outputs_present "$plugins"; then ok=yes; fi
+  report "$name" "$ok" "$output"
+}
+
+touch_metadata() { mkdir -p "$1" && touch "$1/metadata_ros2_for_unity.xml"; }
+
+touch_metadata "$work/f/Assets/Ros2ForUnity"
+expect_refused_through_link "native directory is a symbolic link"   "$work/f/Assets/Ros2ForUnity/Plugins/Linux/x86_64" "$work/outside-f" "$work/f/Assets/Ros2ForUnity/Plugins"
+
+touch_metadata "$work/g/Assets/Ros2ForUnity"
+expect_refused_through_link "native platform parent is a symbolic link"   "$work/g/Assets/Ros2ForUnity/Plugins/Linux" "$work/outside-g" "$work/g/Assets/Ros2ForUnity/Plugins"
+
+touch_metadata "$work/h/Assets/Ros2ForUnity"
+expect_refused_through_link "shared StreamingAssets parent is a symbolic link"   "$work/h/Assets/StreamingAssets" "$work/outside-h" "$work/h/Assets/Ros2ForUnity/Plugins"
+
+redirected_repo="$work/redirected-repo"
+mkdir -p "$redirected_repo"
+cp "$repo_root/deploy_unity_plugins.sh" "$redirected_repo/"
+expect_refused_through_link "first build staging asset is a symbolic link"   "$redirected_repo/install/asset/Ros2ForUnity" "$work/outside-i/Ros2ForUnity"   "$redirected_repo/install/asset/Ros2ForUnity/Plugins" "$redirected_repo"
 
 if [[ "$failures" -ne 0 ]]; then
   echo "$failures cleanup guard test(s) failed" >&2

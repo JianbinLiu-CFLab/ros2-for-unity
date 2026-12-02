@@ -88,6 +88,28 @@ function Copy-FilesWithRobocopy {
     $global:LASTEXITCODE = 0
 }
 
+# Returns true only when no existing component of Path below Base is a symbolic link or junction.
+function Test-NoReparsePointBelow {
+    param(
+        [Parameter(Mandatory=$true)][string]$Base,
+        [Parameter(Mandatory=$true)][string]$Path
+    )
+
+    $basePath = [System.IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Base)).TrimEnd('\', '/')
+    $current = [System.IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)).TrimEnd('\', '/')
+    while (-not [string]::Equals($current, $basePath, [System.StringComparison]::OrdinalIgnoreCase)) {
+        $item = Get-Item -LiteralPath $current -Force -ErrorAction SilentlyContinue
+        if ($null -ne $item -and ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+            return $false
+        }
+        $current = [System.IO.Path]::GetDirectoryName($current)
+        if ([string]::IsNullOrEmpty($current)) {
+            return $false
+        }
+    }
+    return $true
+}
+
 function Remove-DeployedPluginOutputs {
     param(
         [Parameter(Mandatory=$true)][string]$PluginDir,
@@ -101,20 +123,23 @@ function Remove-DeployedPluginOutputs {
         throw "Refusing to delete plugin outputs because '$PluginDir' is not a Plugins directory."
     }
 
-    # Without asset metadata (first build), only the repository staging asset may be cleaned.
+    # Without asset metadata (first build), only the repository staging asset may be cleaned, and only when no
+    # link or junction redirects the staging path.
     $sentinel = Join-Path -Path $AssetRoot -ChildPath "metadata_ros2_for_unity.xml"
     $stagingAssetRoot = [System.IO.Path]::GetFullPath((Join-Path -Path $scriptPath -ChildPath "install\asset\Ros2ForUnity"))
     $fullAssetRoot = [System.IO.Path]::GetFullPath((Resolve-Path -LiteralPath $AssetRoot).ProviderPath)
     if (-not (Test-Path -LiteralPath $sentinel -PathType Leaf) -and
-        -not [string]::Equals($fullAssetRoot.TrimEnd('\', '/'), $stagingAssetRoot.TrimEnd('\', '/'), [System.StringComparison]::OrdinalIgnoreCase)) {
+        -not ([string]::Equals($fullAssetRoot.TrimEnd('\', '/'), $stagingAssetRoot.TrimEnd('\', '/'), [System.StringComparison]::OrdinalIgnoreCase) -and
+              (Test-NoReparsePointBelow -Base $scriptPath -Path $stagingAssetRoot))) {
         throw "Refusing to delete plugin outputs because '$AssetRoot' is not a Ros2ForUnity asset."
     }
 
-    foreach ($target in @($PluginDir, $NativePluginDir, $StreamingAssetsShareDestination, $LegacyNestedStreamingAssets)) {
-        $item = Get-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
-        if ($null -ne $item -and ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
-            throw "Refusing to delete plugin outputs because '$target' is a symbolic link or junction."
-        }
+    # A link or junction anywhere between the asset (or its parent for shared StreamingAssets) and a target redirects the delete.
+    $assetInstallRoot = Split-Path -Parent $AssetRoot
+    if (-not (Test-NoReparsePointBelow -Base $AssetRoot -Path $NativePluginDir) -or
+        -not (Test-NoReparsePointBelow -Base $AssetRoot -Path $LegacyNestedStreamingAssets) -or
+        -not (Test-NoReparsePointBelow -Base $assetInstallRoot -Path $StreamingAssetsShareDestination)) {
+        throw "Refusing to delete plugin outputs because a cleanup target path contains a symbolic link or junction."
     }
 
     if (Test-Path -LiteralPath $NativePluginDir) {
