@@ -136,6 +136,13 @@ expect_refused_through_link "asset root is an alias of the staging asset"   "$wo
 touch_metadata "$work/k-real/Assets/Ros2ForUnity"
 expect_refused_through_link "asset root is an alias of an asset with metadata"   "$work/k/Ros2ForUnity" "$work/k-real/Assets/Ros2ForUnity" "$work/k/Ros2ForUnity/Plugins"
 
+# cd resolves ".." before the link by default, while rm resolves the link first. Through lnk/.., the staging
+# path names the real staging asset for cd but an external asset without metadata for rm.
+dotdot_repo="$work/dotdot-repo"
+mkdir -p "$dotdot_repo/install/asset/Ros2ForUnity"
+cp "$repo_root/deploy_unity_plugins.sh" "$dotdot_repo/"
+expect_refused_through_link "staging path through a link and .. names an external asset"   "$dotdot_repo/lnk" "$work/dotdot-external/sub" "$dotdot_repo/lnk/../install/asset/Ros2ForUnity/Plugins" "$dotdot_repo"
+
 if [[ "$failures" -ne 0 ]]; then
   echo "$failures cleanup guard test(s) failed" >&2
   exit 1

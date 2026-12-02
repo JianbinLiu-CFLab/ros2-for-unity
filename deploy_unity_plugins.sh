@@ -92,7 +92,7 @@ copy_find_batch() {
 }
 
 canonical_dir() {
-  (cd "$1" 2>/dev/null && pwd -P)
+  (cd -P -- "$1" 2>/dev/null && pwd -P)
 }
 
 # Succeeds only when no existing component of path below base is a symbolic link.
