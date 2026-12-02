@@ -120,20 +120,37 @@ public class LifecyclePlayModeTests
     {
         ROS2Node node = ros2Unity.CreateNode("r2fu_test_utf8");
         string expected = "汉字-こんにちは-🚀";
+        object receivedMutex = new object();
         string received = null;
         node.CreateSubscription<std_msgs.msg.String>(
-            "r2fu_test/utf8", message => received = message.Data);
+            "r2fu_test/utf8", message =>
+            {
+                lock (receivedMutex)
+                {
+                    received = message.Data;
+                }
+            });
         var publisher = node.CreatePublisher<std_msgs.msg.String>("r2fu_test/utf8");
 
-        for (int frame = 0; frame < 60 && received == null; frame++)
+        for (int frame = 0; frame < 60; frame++)
         {
             var message = new std_msgs.msg.String { Data = expected };
             publisher.Publish(message);
             message.Dispose();
             yield return null;
+            lock (receivedMutex)
+            {
+                if (received != null)
+                {
+                    break;
+                }
+            }
         }
 
-        Assert.That(received, Is.EqualTo(expected));
+        lock (receivedMutex)
+        {
+            Assert.That(received, Is.EqualTo(expected));
+        }
     }
 
     [UnityTest]
@@ -328,17 +345,23 @@ public class LifecyclePlayModeTests
     private static int ActivePublishCalls(TestPressureSensor sensor)
     {
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-        FieldInfo ownershipField = typeof(Sensor<sensor_msgs.msg.FluidPressure>).GetField("publisherOwnership", flags);
-        if (ownershipField == null)
+        Type sensorType = typeof(Sensor<sensor_msgs.msg.FluidPressure>);
+        FieldInfo mutexField = sensorType.GetField("readingsMutex", flags);
+        FieldInfo ownershipField = sensorType.GetField("publisherOwnership", flags);
+        if (mutexField == null || ownershipField == null)
         {
             return -1;
         }
-        object ownership = ownershipField.GetValue(sensor);
-        if (ownership == null)
+        object readingsMutex = mutexField.GetValue(sensor);
+        lock (readingsMutex)
         {
-            return 0;
+            object ownership = ownershipField.GetValue(sensor);
+            if (ownership == null)
+            {
+                return 0;
+            }
+            return (int)ownership.GetType().GetProperty("ActiveCalls", flags).GetValue(ownership);
         }
-        return (int)ownership.GetType().GetProperty("ActiveCalls", flags).GetValue(ownership);
     }
 
     private static bool IsDisposed(ROS2Node node)

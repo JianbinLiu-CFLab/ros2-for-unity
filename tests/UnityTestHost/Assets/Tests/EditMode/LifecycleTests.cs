@@ -1,6 +1,5 @@
 using System.Collections;
 using System.Diagnostics;
-using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
 using ROS2;
@@ -84,18 +83,17 @@ public class LifecycleTests
                     .GetProperty("NativeNode", BindingFlags.Instance | BindingFlags.NonPublic)
                     .GetValue(afterReloadNode);
                 var deadline = Stopwatch.StartNew();
-                int topicCount = 0;
+                int publisherCount = 0;
                 while (deadline.Elapsed < System.TimeSpan.FromSeconds(5))
                 {
-                    topicCount = nativeNode.GetTopicNamesAndTypes()
-                        .Count(topic => topic.Name == "/r2fu_reload_graph_topic");
-                    if (topicCount == 1)
+                    publisherCount = nativeNode.CountPublishers("/r2fu_reload_graph_topic");
+                    if (publisherCount == 1)
                     {
                         break;
                     }
                     System.Threading.Thread.Sleep(100);
                 }
-                Assert.That(topicCount, Is.EqualTo(1), "domain reload left duplicate graph participants");
+                Assert.That(publisherCount, Is.EqualTo(1), "domain reload left duplicate graph participants");
             }
         }
         finally
