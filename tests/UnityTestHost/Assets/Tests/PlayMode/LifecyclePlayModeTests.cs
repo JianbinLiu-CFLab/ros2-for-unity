@@ -157,6 +157,13 @@ public class LifecyclePlayModeTests
         yield return AssertPublisherRemovedAfterSpinGateRelease(sensor => Object.Destroy(sensor.gameObject));
     }
 
+    [UnityTest]
+    public IEnumerator SensorPublisherRemovalCompletesWhenComponentIsAlsoDisabled()
+    {
+        // Deactivating the shared parent disables the sensor and ROS2UnityComponent, so neither gets Update().
+        yield return AssertPublisherRemovedAfterSpinGateRelease(sensor => rosObject.SetActive(false));
+    }
+
     // Holds the node's spin gate on another thread, so RemovePublisher times out while the sensor releases its
     // participants. The released sensor gets no Update(), so only ROS2UnityComponent can finish the removal.
     private IEnumerator AssertPublisherRemovedAfterSpinGateRelease(Action<TestPressureSensor> releaseSensor)

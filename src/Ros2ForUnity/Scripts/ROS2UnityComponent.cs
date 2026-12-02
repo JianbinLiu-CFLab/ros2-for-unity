@@ -397,6 +397,10 @@ public class ROS2UnityComponent : MonoBehaviour
             executingSnapshot = null;
             Monitor.PulseAll(mutex);
         }
+
+        // The executor keeps running while this component is disabled and gets no Update(), so it also drives the
+        // pending removals here, after SpinOnce has released the spin gate.
+        RetryPendingParticipantRemovals();
     }
 
     private void OnExecutorStopped()
@@ -449,8 +453,9 @@ public class ROS2UnityComponent : MonoBehaviour
     }
 
     /// <summary>
-    /// Keeps retrying a participant removal from Update() until it returns true, for owners such as a disabled or
-    /// destroyed Sensor that no longer get Update() themselves. Disposing the nodes also ends the removal.
+    /// Keeps retrying a participant removal from Update() and from the executor thread until it returns true, for
+    /// owners such as a disabled or destroyed Sensor that no longer get Update() themselves. Disposing the nodes also
+    /// ends the removal.
     /// </summary>
     internal void DeferParticipantRemoval(Func<bool> removal)
     {
