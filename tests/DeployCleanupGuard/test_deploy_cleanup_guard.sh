@@ -127,6 +127,15 @@ mkdir -p "$redirected_repo"
 cp "$repo_root/deploy_unity_plugins.sh" "$redirected_repo/"
 expect_refused_through_link "first build staging asset is a symbolic link"   "$redirected_repo/install/asset/Ros2ForUnity" "$work/outside-i/Ros2ForUnity"   "$redirected_repo/install/asset/Ros2ForUnity/Plugins" "$redirected_repo"
 
+# An alias of the asset root would put the shared StreamingAssets target next to the alias, not the real asset.
+alias_repo="$work/alias-repo"
+mkdir -p "$alias_repo"
+cp "$repo_root/deploy_unity_plugins.sh" "$alias_repo/"
+expect_refused_through_link "asset root is an alias of the staging asset"   "$work/j/Ros2ForUnity" "$alias_repo/install/asset/Ros2ForUnity" "$work/j/Ros2ForUnity/Plugins" "$alias_repo"
+
+touch_metadata "$work/k-real/Assets/Ros2ForUnity"
+expect_refused_through_link "asset root is an alias of an asset with metadata"   "$work/k/Ros2ForUnity" "$work/k-real/Assets/Ros2ForUnity" "$work/k/Ros2ForUnity/Plugins"
+
 if [[ "$failures" -ne 0 ]]; then
   echo "$failures cleanup guard test(s) failed" >&2
   exit 1

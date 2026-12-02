@@ -134,10 +134,11 @@ function Remove-DeployedPluginOutputs {
         throw "Refusing to delete plugin outputs because '$AssetRoot' is not a Ros2ForUnity asset."
     }
 
-    # A link or junction anywhere between the asset (or its parent for shared StreamingAssets) and a target redirects the delete.
+    # All targets are derived from the asset's parent, so a link or junction on the asset root or below it would make
+    # the deleted paths differ from the validated asset.
     $assetInstallRoot = Split-Path -Parent $AssetRoot
-    if (-not (Test-NoReparsePointBelow -Base $AssetRoot -Path $NativePluginDir) -or
-        -not (Test-NoReparsePointBelow -Base $AssetRoot -Path $LegacyNestedStreamingAssets) -or
+    if (-not (Test-NoReparsePointBelow -Base $assetInstallRoot -Path $NativePluginDir) -or
+        -not (Test-NoReparsePointBelow -Base $assetInstallRoot -Path $LegacyNestedStreamingAssets) -or
         -not (Test-NoReparsePointBelow -Base $assetInstallRoot -Path $StreamingAssetsShareDestination)) {
         throw "Refusing to delete plugin outputs because a cleanup target path contains a symbolic link or junction."
     }

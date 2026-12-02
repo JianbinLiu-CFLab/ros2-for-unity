@@ -126,9 +126,10 @@ remove_deployed_plugin_outputs() {
     echo "Refusing to delete plugin outputs because '$assetRoot' is not a Ros2ForUnity asset." >&2
     return 1
   fi
-  # A link anywhere between the asset (or its parent for shared StreamingAssets) and a target redirects the delete.
-  if ! path_has_no_link_below "$assetRoot" "$nativePluginDir" ||
-     ! path_has_no_link_below "$assetRoot" "$legacyNestedStreamingAssets" ||
+  # All targets are derived from the asset's parent, so a link on the asset root or below it would make the
+  # deleted paths differ from the validated asset.
+  if ! path_has_no_link_below "$assetInstallRoot" "$nativePluginDir" ||
+     ! path_has_no_link_below "$assetInstallRoot" "$legacyNestedStreamingAssets" ||
      ! path_has_no_link_below "$assetInstallRoot" "$streamingAssetsShareDestination"; then
     echo "Refusing to delete plugin outputs because a cleanup target path contains a symbolic link." >&2
     return 1

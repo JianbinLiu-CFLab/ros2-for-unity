@@ -141,6 +141,19 @@ try {
     Assert-RefusedThroughJunction "first build staging asset is a junction" `
         (Join-Path $redirectedRepo "install\asset\Ros2ForUnity") (Join-Path $work "outside-i\Ros2ForUnity") `
         (Join-Path $redirectedRepo "install\asset\Ros2ForUnity\Plugins") (Join-Path $redirectedRepo "deploy_unity_plugins.ps1")
+
+    # An alias of the asset root would put the shared StreamingAssets target next to the alias, not the real asset.
+    $aliasRepo = Join-Path $work "alias-repo"
+    New-Item -ItemType Directory -Path $aliasRepo | Out-Null
+    Copy-Item -LiteralPath (Join-Path $repoRoot "deploy_unity_plugins.ps1") -Destination $aliasRepo
+    Assert-RefusedThroughJunction "asset root is an alias of the staging asset" `
+        (Join-Path $work "j\Ros2ForUnity") (Join-Path $aliasRepo "install\asset\Ros2ForUnity") `
+        (Join-Path $work "j\Ros2ForUnity\Plugins") (Join-Path $aliasRepo "deploy_unity_plugins.ps1")
+
+    New-Metadata (Join-Path $work "k-real\Assets\Ros2ForUnity")
+    Assert-RefusedThroughJunction "asset root is an alias of an asset with metadata" `
+        (Join-Path $work "k\Ros2ForUnity") (Join-Path $work "k-real\Assets\Ros2ForUnity") `
+        (Join-Path $work "k\Ros2ForUnity\Plugins")
 }
 finally {
     Get-ChildItem -LiteralPath $work -Recurse -Force -Attributes ReparsePoint -ErrorAction SilentlyContinue |
