@@ -1,0 +1,26 @@
+{
+    "name": "R2FU.TestHost.PlayMode",
+    "references": [
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner",
+        "Ros2ForUnity"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll",
+        "ros2cs_common.dll",
+        "ros2cs_core.dll",
+        "builtin_interfaces_assembly.dll",
+        "std_msgs_assembly.dll",
+        "sensor_msgs_assembly.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
