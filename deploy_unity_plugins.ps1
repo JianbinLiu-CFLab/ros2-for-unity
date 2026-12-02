@@ -93,12 +93,28 @@ function Remove-DeployedPluginOutputs {
         [Parameter(Mandatory=$true)][string]$PluginDir,
         [Parameter(Mandatory=$true)][string]$AssetRoot,
         [Parameter(Mandatory=$true)][string]$NativePluginDir,
-        [Parameter(Mandatory=$true)][string]$StreamingAssetsShareDestination
+        [Parameter(Mandatory=$true)][string]$StreamingAssetsShareDestination,
+        [Parameter(Mandatory=$true)][string]$LegacyNestedStreamingAssets
     )
 
+    if ((Split-Path -Leaf $PluginDir.TrimEnd('\', '/')) -ne "Plugins") {
+        throw "Refusing to delete plugin outputs because '$PluginDir' is not a Plugins directory."
+    }
+
+    # Without asset metadata (first build), only the repository staging asset may be cleaned.
     $sentinel = Join-Path -Path $AssetRoot -ChildPath "metadata_ros2_for_unity.xml"
-    if (-not (Test-Path -LiteralPath $sentinel) -and (Split-Path -Leaf $AssetRoot) -ne "Ros2ForUnity") {
+    $stagingAssetRoot = [System.IO.Path]::GetFullPath((Join-Path -Path $scriptPath -ChildPath "install\asset\Ros2ForUnity"))
+    $fullAssetRoot = [System.IO.Path]::GetFullPath((Resolve-Path -LiteralPath $AssetRoot).ProviderPath)
+    if (-not (Test-Path -LiteralPath $sentinel -PathType Leaf) -and
+        -not [string]::Equals($fullAssetRoot.TrimEnd('\', '/'), $stagingAssetRoot.TrimEnd('\', '/'), [System.StringComparison]::OrdinalIgnoreCase)) {
         throw "Refusing to delete plugin outputs because '$AssetRoot' is not a Ros2ForUnity asset."
+    }
+
+    foreach ($target in @($PluginDir, $NativePluginDir, $StreamingAssetsShareDestination, $LegacyNestedStreamingAssets)) {
+        $item = Get-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
+        if ($null -ne $item -and ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+            throw "Refusing to delete plugin outputs because '$target' is a symbolic link or junction."
+        }
     }
 
     if (Test-Path -LiteralPath $NativePluginDir) {
@@ -346,7 +362,8 @@ try {
                 -PluginDir $pluginDir `
                 -AssetRoot $assetRoot `
                 -NativePluginDir $windowsPluginDir `
-                -StreamingAssetsShareDestination $streamingAssetsShareDestination
+                -StreamingAssetsShareDestination $streamingAssetsShareDestination `
+                -LegacyNestedStreamingAssets $legacyNestedStreamingAssets
             # Remove the old nested asset-local StreamingAssets shape; current builds use install/asset/StreamingAssets.
             if (Test-Path -LiteralPath $legacyNestedStreamingAssets) {
                 Remove-Item -LiteralPath $legacyNestedStreamingAssets -Recurse -Force
