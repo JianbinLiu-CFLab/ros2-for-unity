@@ -16,7 +16,11 @@ This readme contains information specific to Ubuntu. For general information, pl
 |---|---|---|---|
 | Docker CI (`ros:<distro>-ros-base`): standalone build, `ros2cs` tests, managed DLL loadability, ROS-independent native closure | verified | verified | verified |
 | Local WSL2 (Ubuntu 24.04) standalone ZIP build, `ros2cs` tests, native closure without ROS sourced | no local base | verified | no local base |
-| Linux Unity Player (built from the Windows Editor, run in WSL2 without ROS sourced) | not run | verified (Mono and IL2CPP, Unity 6000.3.14f1) | not run |
+| Linux Unity Player (built from the Windows Editor, run in WSL2 without ROS sourced) | not run | verified (Mono and IL2CPP, Unity 6000.3.14f1)¹ | not run |
+
+¹ Jazzy Linux ZIP from Plan30 B6 (R2FU `ae3026d`) with the `PostInstall.cs` fix from [#45](https://github.com/JianbinLiu-CFLab/ros2-for-unity/pull/45), which copies the
+Linux metadata into Linux Players built from a Windows Editor. Without that fix the Player starts without
+`metadata_ros2cs.xml`.
 
 The Docker CI jobs and their pass tokens are described in [docker/README.md](docker/README.md). Native
 Ubuntu installs outside those containers are not verified.
@@ -38,9 +42,9 @@ Complete the prerequisites of this fork's `ros2cs`
     ```bash
     git clone https://github.com/JianbinLiu-CFLab/ros2-for-unity.git ~/ros2-for-unity
     ```
-* Source your ROS 2 installation in each new terminal.
+* Source your ROS 2 installation in each new terminal. `setup.bash` sets `ROS_DISTRO`.
     ```bash
-    . /opt/ros/${ROS_DISTRO}/setup.bash
+    source /opt/ros/jazzy/setup.bash   # or /opt/ros/humble, /opt/ros/lyrical
     ```
 * Set up your custom messages in `ros2_for_unity_custom_messages.repos`.
 * Import the pinned `ros2cs` and the message repositories.
@@ -49,22 +53,23 @@ Complete the prerequisites of this fork's `ros2cs`
     ./pull_repositories.sh
     ```
     > *NOTE* `pull_repositories.sh` doesn't update existing repositories; remove `src/ros2cs` to re-import a new pin.
-* Build the asset in standalone or overlay mode.
+* Build the asset in standalone or overlay mode. `--with-tests` builds `ros2cs_tests` for the next step.
     ```bash
-    ./build.sh --standalone --with-tests   # standalone mode
-    ./build.sh                             # overlay mode
+    ./build.sh --standalone --with-tests --strict-pin   # standalone mode
+    ./build.sh --with-tests --strict-pin                # overlay mode
     ```
     * `--clean-install` removes the R2FU install tree plus the ros2cs build, log and install roots first.
     * `build.sh` warns when `src/ros2cs` does not match `ros2cs.repos`; `--strict-pin` makes it fail.
     * The standalone deployment validates required managed and native files after copy, including
       `ros2cs_common.dll`, `ros2cs_core.dll`, `librcl.so*`, `libclass_loader.so*`,
       `librmw_implementation.so*`, the Fast DDS libraries and the required ament index entries.
-* Run the `ros2cs` tests against the tree `build.sh` produced (`--merge-install` in `src/ros2cs`):
+* Run the `ros2cs` tests against the tree `build.sh` produced (`src/ros2cs/build` and `src/ros2cs/install`).
+  The subshell keeps the working directory at the R2FU root for the next steps.
     ```bash
-    cd src/ros2cs
-    colcon test --merge-install --build-base build --install-base install --packages-select ros2cs_tests
-    colcon test-result --test-result-base build --verbose --all
+    (cd src/ros2cs && ./test.sh --build-base build --install-base install)
     ```
+    `test.sh` checks that the tree was built for the current `ROS_DISTRO`, clears old results and fails
+    when no test ran.
 * The Unity asset is in `install/asset/Ros2ForUnity`.
 * (optional) Create a `.unitypackage` in `install/unity_package`:
     ```bash

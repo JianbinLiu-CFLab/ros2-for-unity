@@ -11,7 +11,7 @@ Modifications by Jianbin Liu:
 
 This readme contains information specific to Windows. For general information, please see [README.md](README.md).
 
-Current local evidence covers ROS 2 Humble, Jazzy, and Lyrical Windows standalone packages, Unity Editor tests and Mono/IL2CPP Players on Windows 10 LTSC with Unity 6000.3.14f1. Windows 11 should be verified separately before making release claims.
+The published `v0.9.0` artifacts cover ROS 2 Humble, Jazzy, and Lyrical Windows standalone packages. The Plan30 B6 development baseline adds Unity Editor tests and Mono/IL2CPP Players on Windows 10 LTSC with Unity 6000.3.14f1; see "Validated gates" below. Windows 11 should be verified separately before making release claims.
 
 ## Current Windows validation snapshot
 
@@ -25,7 +25,7 @@ ros2cs:    v0.9.0
 Artifact:  Ros2ForUnity_humble_standalone_windows_x86_64.zip
 Release:   v0.9.0
 SHA256:    see the release .sha256.txt asset
-Unity:     6000.3.14f1
+Scope:     build/package closure; Unity Load and Runtime Smoke not yet revalidated
 ```
 
 The current local Jazzy validation snapshot is:
@@ -66,6 +66,8 @@ Artifact:  Humble, Jazzy, and Lyrical zips uploaded with matching .sha256.txt an
 ```
 
 Validated gates (Plan30 B6, R2FU `ae3026d`, ros2cs `d1cdc39`):
+
+These results come from development builds of those commits, not from the published `v0.9.0` ZIPs above. The 1.0 release artifacts need a fresh run on their tagged commits.
 
 - Windows-native standalone build through `build.ps1`, validation ladder, asset sanity and native plugin inventory for Humble, Jazzy, and Lyrical; `ros2cs_tests` 6 tests, no failures.
 - Unity test host EditMode 5/5 and PlayMode 10/10 on each distribution.

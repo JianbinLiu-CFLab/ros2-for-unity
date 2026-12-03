@@ -44,7 +44,7 @@ The upstream RobotecAI repositories remain the original source and licensing his
 
 ## Current verification status
 
-The evidence below was recorded for R2FU `ae3026d` with ros2cs `d1cdc39` (Plan30 B6), unless a line says otherwise. Release artifacts are rebuilt from their tags and re-run the same checks.
+The evidence below was recorded for R2FU `ae3026d` with ros2cs `d1cdc39` (Plan30 B6), unless a line says otherwise. It is a development baseline: it does not describe the published `v0.9.0` artifacts, whose release validation did not include Unity Editor or Player runs. The 1.0 release artifacts need a fresh run of these checks on their tagged commits.
 
 Windows 10 LTSC, `rmw_fastrtps_cpp`, Unity 6000.3.14f1:
 
