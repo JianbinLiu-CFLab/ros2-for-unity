@@ -682,12 +682,11 @@ internal class ROS2ForUnity : IDisposable
             // Initialize
             ConnectLoggers();
             Ros2ForUnityNativePluginBootstrap.SealNativeLibraryRegistration();
-            bool ros2csInitialized = false;
+            // Each attempt gets its own generation, so a failed Init never records its rollback in the previous one.
+            contextGeneration = new ContextGeneration();
             try
             {
                 Ros2cs.Init();
-                ros2csInitialized = true;
-                contextGeneration = new ContextGeneration();
                 RegisterCtrlCHandler();
 
                 string rmwImpl = Ros2cs.GetRMWImplementation();
@@ -704,14 +703,10 @@ internal class ROS2ForUnity : IDisposable
             }
             catch
             {
-                if (ros2csInitialized)
-                {
-                    CompleteNativeShutdownLocked();
-                }
-                else
-                {
-                    Ros2ForUnityNativePluginBootstrap.ResetNativeLibraryRegistration();
-                }
+                // A failed Ros2cs.Init can still own the native context while its rollback is pending, so the
+                // native result decides the state: released ends Uninitialized, retryable stays
+                // NativeShutdownPending with registration sealed, terminal ends ShutdownFailed.
+                CompleteNativeShutdownLocked();
                 throw;
             }
         }
