@@ -5,6 +5,9 @@
 // - Validates metadata XML before copying it into Unity Player output.
 // - Copies versioned Linux native libraries that Unity's default asset pipeline skips.
 // - Keeps ros2cs metadata beside platform plugin libraries after each Player build.
+// - Selects the source plugin folder from the build target, so cross-platform
+//   builds (Linux Player from a Windows Editor) copy the target's files, and
+//   fails the build when a source file is missing.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -68,9 +71,14 @@ internal class PostInstall : IPostprocessBuildWithReport
         var r2fuMetadataName = "metadata_ros2_for_unity.xml";
         var r2csMetadataName = "metadata_ros2cs.xml";
 
+        var targetIsLinux = report.summary.platform == BuildTarget.StandaloneLinux64;
+        // GetPluginPath() follows the Editor's host OS; the Player needs the build target's plugin folder.
+        var targetPluginPath = ROS2ForUnity.GetRos2ForUnityPath() + "/Plugins/" +
+            (targetIsLinux ? "Linux" : "Windows") + "/x86_64";
+
         // FileUtil.CopyFileOrDirectory: All file separators should be forward ones "/".
-        var r2fuMeta = ROS2ForUnity.GetRos2ForUnityPath() + "/" + r2fuMetadataName; 
-        var r2csMeta = ROS2ForUnity.GetPluginPath() + "/" + r2csMetadataName;
+        var r2fuMeta = ROS2ForUnity.GetRos2ForUnityPath() + "/" + r2fuMetadataName;
+        var r2csMeta = targetPluginPath + "/" + r2csMetadataName;
         var outputDir = Directory.GetParent(report.summary.outputPath);
         if (outputDir == null) {
             throw new InvalidOperationException(
@@ -84,7 +92,7 @@ internal class PostInstall : IPostprocessBuildWithReport
         Directory.CreateDirectory(dataDir);
         Directory.CreateDirectory(pluginsDir);
         if (!File.Exists(r2fuMeta) || !File.Exists(r2csMeta)) {
-            throw new FileNotFoundException(
+            throw new BuildFailedException(
                 "Cannot copy ROS2 metadata after build. Missing source: " +
                 (!File.Exists(r2fuMeta) ? r2fuMeta : r2csMeta));
         }
@@ -93,13 +101,13 @@ internal class PostInstall : IPostprocessBuildWithReport
 
         CopyFileReplacing(
             r2fuMeta, dataDir + "/" + r2fuMetadataName);
-        if (EditorUserBuildSettings.activeBuildTarget == BuildTarget.StandaloneLinux64) {
+        if (targetIsLinux) {
             CopyFileReplacing(
                 r2csMeta, pluginsDir + "/" + r2csMetadataName);
 
             // Copy versioned libraries (Unity skips them)
             Regex soWithVersionReg = new Regex(@".*\.so(\.[0-9]+)+$");
-            var versionedLibs = new List<String>(Directory.GetFiles(ROS2ForUnity.GetPluginPath()))
+            var versionedLibs = new List<String>(Directory.GetFiles(targetPluginPath))
                                     .Where(path => soWithVersionReg.IsMatch(path))
                                     .ToList();
             foreach (var libPath in versionedLibs) {

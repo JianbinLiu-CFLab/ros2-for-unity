@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
 using ROS2;
@@ -55,13 +56,69 @@ public class PostInstallTests
         }
     }
 
-    private static BuildReport Build(string outputPath, string scenePath)
+    // A Linux Player built from the Windows Editor must use the Linux plugin folder, not the Editor's
+    // host folder. With only the Windows asset installed, PostInstall must fail the build instead of
+    // reporting success for a Player that cannot find metadata_ros2cs.xml at runtime.
+    [Test]
+    [UnityPlatform(RuntimePlatform.WindowsEditor)]
+    public void LinuxBuildUsesLinuxPluginFolder()
+    {
+        if (!BuildPipeline.IsBuildTargetSupported(BuildTargetGroup.Standalone, BuildTarget.StandaloneLinux64))
+        {
+            Assert.Ignore("Linux Build Support is not installed in this Editor.");
+        }
+
+        string runId = Guid.NewGuid().ToString("N");
+        var scenePath = "Assets/Tests/EditMode/PostInstallLinuxScene-" + runId + ".unity";
+        var outputDirectory = Path.Combine(Path.GetTempPath(), "R2FU-PostInstallLinux-" + runId);
+        var outputPath = Path.Combine(outputDirectory, "R2FU-Linux.x86_64");
+        string linuxPluginPath = Path.Combine(AssetPath("GetRos2ForUnityPath"), "Plugins", "Linux", "x86_64");
+        string linuxMetadata = Path.Combine(linuxPluginPath, "metadata_ros2cs.xml");
+        Directory.CreateDirectory(outputDirectory);
+        LogAssert.ignoreFailingMessages = true;
+
+        try
+        {
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            Assert.That(EditorSceneManager.SaveScene(scene, scenePath), Is.True);
+
+            var report = Build(outputPath, scenePath, BuildTarget.StandaloneLinux64);
+            if (File.Exists(linuxMetadata))
+            {
+                Assert.That(report.summary.result, Is.EqualTo(BuildResult.Succeeded), report.summary.ToString());
+                AssertSameBytes(linuxMetadata,
+                    Path.Combine(outputDirectory, "R2FU-Linux_Data", "Plugins", "metadata_ros2cs.xml"));
+            }
+            else
+            {
+                Assert.That(report.summary.result, Is.Not.EqualTo(BuildResult.Succeeded),
+                    "Linux build succeeded without " + linuxMetadata);
+                bool postInstallFailed = report.steps
+                    .SelectMany(step => step.messages)
+                    .Any(message => message.content.Contains("Cannot copy ROS2 metadata after build")
+                        && message.content.Contains("Plugins/Linux/x86_64"));
+                Assert.That(postInstallFailed, Is.True, "PostInstall did not report the missing Linux metadata.");
+            }
+        }
+        finally
+        {
+            LogAssert.ignoreFailingMessages = false;
+            AssetDatabase.DeleteAsset(scenePath);
+            if (Directory.Exists(outputDirectory))
+            {
+                Directory.Delete(outputDirectory, true);
+            }
+        }
+    }
+
+    private static BuildReport Build(string outputPath, string scenePath,
+        BuildTarget target = BuildTarget.StandaloneWindows64)
     {
         return BuildPipeline.BuildPlayer(new BuildPlayerOptions
         {
             scenes = new[] { scenePath },
             locationPathName = outputPath,
-            target = BuildTarget.StandaloneWindows64,
+            target = target,
             options = BuildOptions.None
         });
     }
