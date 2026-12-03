@@ -1,5 +1,5 @@
 # Copyright (c) 2026 Jianbin Liu.
-# Fork CI candidate: Linux/Jazzy Docker smoke only.
+# Fork CI candidate: Linux Docker build and smoke for Humble, Jazzy and Lyrical.
 # This does not build Windows artifacts and does not run Unity Editor or Player.
 name: Docker CI Smoke
 
@@ -12,20 +12,15 @@ on:
       - main
 
 jobs:
-  docker-ci:
-    name: Linux Jazzy Docker CI smoke
+  lifecycle:
+    name: Shutdown lifecycle and cleanup guard
     runs-on: ubuntu-latest
-    # Full standalone build + ros2cs tests can be slow on cold GitHub runners.
-    timeout-minutes: 120
-    defaults:
-      run:
-        working-directory: docker
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Test global shutdown lifecycle
-        working-directory: .
         run: |
           project=tests/ShutdownLifecycle/ShutdownLifecycle.csproj
           dotnet run --project "$project" --configuration Release
@@ -35,8 +30,26 @@ jobs:
           dotnet run --project "$project" --configuration Release -p:TestUnityComponent=true
 
       - name: Test plugin cleanup guard
-        working-directory: .
         run: bash tests/DeployCleanupGuard/test_deploy_cleanup_guard.sh
+
+  docker-ci:
+    name: Linux ${{ matrix.ros_distro }} Docker CI smoke
+    runs-on: ubuntu-latest
+    # Full standalone build + ros2cs tests can be slow on cold GitHub runners.
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        ros_distro: [humble, jazzy, lyrical]
+    env:
+      ROS_DISTRO: ${{ matrix.ros_distro }}
+      R2FU_DOCKER_IMAGE: ros2-for-unity:${{ matrix.ros_distro }}-ci
+    defaults:
+      run:
+        working-directory: docker
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
       - name: Build Docker image
         run: ./build_image.sh
@@ -47,4 +60,4 @@ jobs:
         run: |
           set -o pipefail
           ./run_container.sh r2fu-ci | tee /tmp/r2fu-docker-ci.log
-          grep -q "R2FU_DOCKER_CI_SMOKE_PASS" /tmp/r2fu-docker-ci.log
+          grep -q "R2FU_DOCKER_CI_SMOKE_PASS distro=${ROS_DISTRO} " /tmp/r2fu-docker-ci.log

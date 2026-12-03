@@ -1,8 +1,8 @@
 Ros2 For Unity Docker
 ===============
 
-Docker is a Linux/Jazzy build and smoke candidate for this fork. It does not build Windows artifacts and it does not run Unity Editor.
-Lyrical Docker evidence is not claimed until a Lyrical base image, .NET SDK package, and smoke run are validated.
+Docker is a Linux build and smoke candidate for this fork on Humble, Jazzy and Lyrical (`ros:<distro>-ros-base`). It does not build Windows artifacts and it does not run Unity Editor.
+CI (`.github/workflows/docker-ci.yml`) builds one image per distro; a distro counts as covered only when its job emits the pass token below.
 
 Current status: Docker must pass the `r2fu-ci` command before it is treated as CI-candidate GREEN. Until then, Docker output is diagnostic evidence only.
 
@@ -16,7 +16,7 @@ From the `docker/` directory:
 ./run_container.sh r2fu-ci
 ```
 
-The final command emits `R2FU_DOCKER_CI_SMOKE_PASS distro=jazzy platform=linux ...` when the Linux/Jazzy build, tests, and smoke checks pass.
+The final command emits `R2FU_DOCKER_CI_SMOKE_PASS distro=<distro> platform=linux ...` when the Linux build, tests, and smoke checks pass for that distro.
 
 ## Build docker image
 
@@ -88,6 +88,7 @@ When `R2FU_LOCAL_CHECKOUT` is set, the container copies that checkout into its w
 - artifact closure smoke through `r2fu-ci-smoke`.
 
 The smoke checks required managed DLLs, managed assembly loadability, required Linux native libraries, minimum managed/native artifact counts, `ldd` closure for Linux native libraries, and basic ROS 2 CLI context availability.
+The `ldd` check runs with the ROS underlay sourced, so a library missing from the plugin directory can still resolve from `/opt/ros`; it does not yet prove the closure outside a ROS install.
 
 Default smoke thresholds are `R2FU_DOCKER_MIN_MANAGED_FILES=10` and `R2FU_DOCKER_MIN_NATIVE_FILES=20`. Override them only when intentionally changing the artifact layout.
 The ROS CLI smoke timeout defaults to `R2FU_DOCKER_ROS_CLI_TIMEOUT=30s`, which is intended to cover Fast DDS loopback discovery on cold CI runners.
@@ -96,8 +97,8 @@ The ROS CLI smoke timeout defaults to `R2FU_DOCKER_ROS_CLI_TIMEOUT=30s`, which i
 
 | Signal | Platform | Distro | Proves | Does not prove |
 |---|---|---|---|---|
-| `R2FU_DOCKER_CI_SMOKE_PASS distro=jazzy platform=linux ...` | Linux container | Jazzy | Standalone build, ros2cs tests, managed DLL loadability, Linux native closure, and ROS CLI context | Windows artifact closure, Unity Editor import, Unity Play/Stop, Player smoke |
-| Windows artifact rebuild scripts | Windows native | Jazzy | Windows package build/test/asset sanity when run separately | Linux Docker closure or Unity runtime behavior |
+| `R2FU_DOCKER_CI_SMOKE_PASS distro=<distro> platform=linux ...` | Linux container | Humble, Jazzy, Lyrical (one CI job each) | Standalone build, ros2cs tests, managed DLL loadability, `ldd` resolution with the ROS underlay sourced, and ROS CLI context | Native closure without a ROS install, Windows artifact closure, Unity Editor import, Unity Mono/IL2CPP Player smoke |
+| Windows artifact rebuild scripts | Windows native | Humble, Jazzy, Lyrical (run per distro) | Windows package build/test/asset sanity when run separately | Linux Docker closure or Unity runtime behavior |
 | Unity Load/Runtime/Player evidence | Windows Unity environment | Jazzy unless stated otherwise | Unity-side import and runtime behavior for the tested artifact | Docker/Linux readiness |
 
 ## Adding custom messages
