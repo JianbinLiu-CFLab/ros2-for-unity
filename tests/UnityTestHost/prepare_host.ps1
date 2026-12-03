@@ -21,6 +21,13 @@ if ($SourceCheckout) {
     $scriptsTarget = Join-Path $assetRoot "Scripts"
     if (Test-Path -LiteralPath $scriptsTarget) { Remove-Item -LiteralPath $scriptsTarget -Recurse -Force }
     Copy-Item -LiteralPath $scriptsSource -Destination $scriptsTarget -Recurse -Force
+    # link.xml controls managed code stripping in Player builds, so it comes from the checkout too.
+    foreach ($name in @("link.xml", "link.xml.meta")) {
+        $linkTarget = Join-Path $assetRoot $name
+        if (Test-Path -LiteralPath $linkTarget) { Remove-Item -LiteralPath $linkTarget -Force }
+        $linkSource = Join-Path (Resolve-Path $SourceCheckout) ("src\Ros2ForUnity\" + $name)
+        if (Test-Path -LiteralPath $linkSource) { Copy-Item -LiteralPath $linkSource -Destination $linkTarget }
+    }
 }
 # Test assemblies cannot reference Assembly-CSharp, so the host compiles the asset into its own assembly.
 Set-Content -LiteralPath (Join-Path $assetRoot "Ros2ForUnity.asmdef") -Encoding UTF8 -Value '{ "name": "Ros2ForUnity", "autoReferenced": true }'
@@ -30,7 +37,7 @@ $scriptsDirty = $null
 if ($SourceCheckout) {
     $checkout = Resolve-Path $SourceCheckout
     $commit = (git -C $checkout rev-parse HEAD).Trim()
-    $scriptsDirty = [bool](git -C $checkout status --porcelain -- src/Ros2ForUnity/Scripts)
+    $scriptsDirty = [bool](git -C $checkout status --porcelain -- src/Ros2ForUnity/Scripts src/Ros2ForUnity/link.xml src/Ros2ForUnity/link.xml.meta)
 }
 @{
     zip = (Resolve-Path $ReleaseZip).Path

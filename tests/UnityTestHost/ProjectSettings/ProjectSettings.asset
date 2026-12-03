@@ -12,8 +12,8 @@ PlayerSettings:
   targetDevice: 2
   useOnDemandResources: 0
   accelerometerFrequency: 60
-  companyName: CFLab
-  productName: Unity2Foxglove
+  companyName: DefaultCompany
+  productName: R2FUTestHost
   defaultCursor: {fileID: 0}
   cursorHotspot: {x: 0, y: 0}
   m_SplashScreenBackgroundColor: {r: 0.13725491, g: 0.12156863, b: 0.1254902, a: 1}
@@ -145,8 +145,7 @@ PlayerSettings:
   visionOSBundleVersion: 1.0
   tvOSBundleVersion: 1.0
   bundleVersion: 0.1.0
-  preloadedAssets:
-  - {fileID: -944628639613478452, guid: 052faaac586de48259a63d0c4782560b, type: 3}
+  preloadedAssets: []
   metroInputSource: 0
   wsaTransparentSwapchain: 0
   m_HolographicPauseOnTrackingLoss: 1
@@ -168,9 +167,7 @@ PlayerSettings:
   androidMaxAspectRatio: 2.4
   androidMinAspectRatio: 1
   applicationIdentifier:
-    Android: dev.unity2foxglove.demo
-    Standalone: dev.unity2foxglove.demo
-    iPhone: dev.unity2foxglove.demo
+    Standalone: dev.r2fu.testhost
   buildNumber:
     Standalone: 0
     VisionOS: 0
@@ -833,13 +830,12 @@ PlayerSettings:
   webGLCloseOnQuit: 0
   webWasm2023: 0
   webEnableSubmoduleStrippingCompatibility: 0
-  scriptingDefineSymbols:
-    Standalone: UNITY2FOXGLOVE_ROS2_FOR_UNITY;UNITY2FOXGLOVE_FOXRUN_CUSTOM_ROS2_INTERFACES
+  scriptingDefineSymbols: {}
   additionalCompilerArguments: {}
   platformArchitecture: {}
   scriptingBackend:
     Android: 1
-    Standalone: 1
+    Standalone: 0
   il2cppCompilerConfiguration: {}
   il2cppCodeGeneration: {}
   il2cppStacktraceInformation: {}
@@ -857,16 +853,16 @@ PlayerSettings:
   editorAssembliesCompatibilityLevel: 1
   m_RenderingPath: 1
   m_MobileRenderingPath: 1
-  metroPackageName: Unity2Foxglove
+  metroPackageName: R2FUTestHost
   metroPackageVersion: 1.0.0.0
   metroCertificatePath: 
   metroCertificatePassword: 
   metroCertificateSubject: 
   metroCertificateIssuer: 
   metroCertificateNotAfter: 0000000000000000
-  metroApplicationDescription: Unity2Foxglove
+  metroApplicationDescription: R2FUTestHost
   wsaImages: {}
-  metroTileShortName: Unity2Foxglove
+  metroTileShortName: R2FUTestHost
   metroTileShowName: 0
   metroMediumTileShowName: 0
   metroLargeTileShowName: 0
@@ -938,8 +934,8 @@ PlayerSettings:
   cloudProjectId: 7117f1d3-fdb2-4e80-bfc6-8e0cdbef6664
   framebufferDepthMemorylessMode: 0
   qualitySettingsNames: []
-  projectName: Untiy2Foxglove
-  organizationId: gdydljb_unity
+  projectName: 
+  organizationId: 
   cloudEnabled: 0
   legacyClampBlendShapeWeights: 0
   hmiLoadingImage: {fileID: 0}
