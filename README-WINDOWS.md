@@ -4,13 +4,14 @@ Modifications by Jianbin Liu:
 - Updated Windows guidance for the JianbinLiu-CFLab Jazzy maintenance line, short-path build policy, artifact evidence, and forked ros2cs troubleshooting links.
 - Documented the supported ROS 2 Lyrical Windows runtime and artifact line.
 - Documented the ROS 2 Humble Windows standalone artifact line and its validation boundary.
+- Documented the Unity test host, the Plan30 Windows evidence, and Linux Player builds from the Windows Editor.
 -->
 
 # ROS2 For Unity - Windows 10/11
 
 This readme contains information specific to Windows. For general information, please see [README.md](README.md).
 
-Current local artifact evidence covers ROS 2 Humble, Jazzy, and Lyrical Windows standalone packages. The deepest recorded Unity-facing validation remains the Windows 10 LTSC Jazzy/Lyrical path; Windows 11 should be verified separately before making release claims.
+Current local evidence covers ROS 2 Humble, Jazzy, and Lyrical Windows standalone packages, Unity Editor tests and Mono/IL2CPP Players on Windows 10 LTSC with Unity 6000.3.14f1. Windows 11 should be verified separately before making release claims.
 
 ## Current Windows validation snapshot
 
@@ -24,7 +25,7 @@ ros2cs:    v0.9.0
 Artifact:  Ros2ForUnity_humble_standalone_windows_x86_64.zip
 Release:   v0.9.0
 SHA256:    see the release .sha256.txt asset
-Scope:     build/package closure; Unity Load and Runtime Smoke not yet revalidated
+Unity:     6000.3.14f1
 ```
 
 The current local Jazzy validation snapshot is:
@@ -64,20 +65,20 @@ Release:   v0.9.0
 Artifact:  Humble, Jazzy, and Lyrical zips uploaded with matching .sha256.txt and .manifest.json release assets
 ```
 
-Validated gates:
+Validated gates (Plan30 B6, R2FU `ae3026d`, ros2cs `d1cdc39`):
 
-- Windows-native standalone build through `build.ps1` for Humble, Jazzy, and Lyrical.
-- Standalone artifact packaging for Humble, Jazzy, and Lyrical.
-- `ros2cs_tests` passes as part of the Windows full-validation ladders for both Jazzy and Lyrical.
+- Windows-native standalone build through `build.ps1`, validation ladder, asset sanity and native plugin inventory for Humble, Jazzy, and Lyrical; `ros2cs_tests` 6 tests, no failures.
+- Unity test host EditMode 5/5 and PlayMode 10/10 on each distribution.
+- Domain reload with a live context (F-12) on each distribution.
+- Host Players on each distribution: Mono 20 runs and IL2CPP 10 runs with same-process Init/Shutdown/Init, internal pub/sub and UTF-8 round-trip markers.
+- Release Player smoke with external `ros2 topic echo`, Mono and IL2CPP, on each distribution (Unity 6000.0.74f1).
 
 Not yet validated by this snapshot:
 
-- Broad Unity Load smoke across every supported Unity/Windows combination.
-- Broad runtime pub/sub or service/client smoke beyond the recorded Jazzy/Lyrical artifact paths.
-- Broad ROS graph discovery stability across every RMW and wait-set mode.
-- Sensor runtime behavior outside the recorded Unity/Lyrical acceptance path.
-- Unity Player export beyond recorded local validation paths.
 - Windows 11.
+- Unity versions other than those listed.
+- RMW implementations other than `rmw_fastrtps_cpp` in Unity runtime checks.
+- Graph discovery stability across every RMW and wait-set mode.
 
 ## Current toolchain policy
 
@@ -140,6 +141,24 @@ It is necessary to complete the `ros2cs` Windows prerequisites for the same bran
   .\create_unity_package.ps1 -unity_path <your-path-to-unity-editor-executable>
   ```
   > *NOTE* Unity license is required. The script removes stale package output before export, verifies that Unity produced a non-empty package, and writes a matching `.sha256.txt` next to the `.unitypackage`. By default the package filename includes the current ROS distro and `windows_x86_64`, for example `Ros2ForUnity_jazzy_windows_x86_64.unitypackage`.
+
+## Unity test host
+
+`tests/UnityTestHost` is a minimal Unity 6000.3.14f1 project with EditMode/PlayMode tests and a Player probe. It is never shipped in the asset or ZIP. Run from that folder:
+
+```powershell
+# Extract a release ZIP into Assets/Ros2ForUnity; -SourceCheckout replaces its Scripts with a checkout under test.
+.\prepare_host.ps1 -ReleaseZip <path-to-zip> -SourceCheckout <r2fu-checkout>
+.\run_tests.ps1 -TestPlatform EditMode -Results editmode.xml
+.\run_tests.ps1 -TestPlatform PlayMode -Results playmode.xml
+.\build_player.ps1 -Backend IL2CPP -Output <dir>\R2FU-TestHost.exe -Run -RunCount 10
+```
+
+The test XML and the exit code are the evidence. The tests need the Unity Package Manager, so `-noUpm` is not used here.
+
+## Linux Players from the Windows Editor
+
+A Linux Player can be built from the Windows Editor with the Linux Build Support module and the **Linux** asset. IL2CPP also needs the Unity cross toolchain and Linux sysroot packages, and a headless Linux Player needs `SDL_VIDEODRIVER=dummy`. See [README-UBUNTU.md](README-UBUNTU.md#linux-players).
 
 ## Unity Load smoke
 
