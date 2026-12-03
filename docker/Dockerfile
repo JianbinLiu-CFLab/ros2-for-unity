@@ -7,6 +7,7 @@
 ## - Added CI-candidate command helpers and reduced broad filesystem permissions.
 ## - Installed Ninja because the R2FU build scripts explicitly select that generator.
 ## - Installed the tf2 benchmark CMake dependency required by source builds with tests.
+## - Selected the Fast DDS package name and the .NET 10 install path per distro for Humble/Jazzy/Lyrical images.
 
 ARG ROS2_DISTRO=jazzy
 FROM ros:${ROS2_DISTRO}-ros-base
@@ -18,26 +19,47 @@ ENV DEBIAN_FRONTEND=noninteractive
 ENV R2FU_WORKDIR=/workdir/ros2-for-unity
 ENV NUGET_PACKAGES=/workdir/cache/nuget
 
+# Fast DDS ships as ros-<distro>-fastrtps up to Jazzy and as ros-<distro>-fastdds from Kilted on.
+# Ubuntu archives without the .NET 10 SDK package use the official dotnet-install script instead;
+# libicu-dev pulls the ICU runtime that the dotnet host needs on every Ubuntu release.
+# python3-vcstool comes from the ROS apt repository, which every ros:<distro> image already configures.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     rm -f /etc/apt/apt.conf.d/docker-clean \
     && apt-get update \
+    && if apt-cache show "ros-${ROS_DISTRO}-fastdds" >/dev/null 2>&1; then \
+         fastdds_package="ros-${ROS_DISTRO}-fastdds"; \
+       else \
+         fastdds_package="ros-${ROS_DISTRO}-fastrtps"; \
+       fi \
+    && if apt-cache show "${DOTNET_SDK_PACKAGE}" >/dev/null 2>&1; then \
+         dotnet_package="${DOTNET_SDK_PACKAGE}"; \
+       else \
+         dotnet_package=""; \
+       fi \
     && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
     git \
+    libicu-dev \
     ninja-build \
     patchelf \
+    python3-vcstool \
     rsync \
-    ${DOTNET_SDK_PACKAGE} \
+    ${dotnet_package} \
     ros-${ROS_DISTRO}-ament-cmake-google-benchmark \
     ros-${ROS_DISTRO}-test-msgs \
-    ros-${ROS_DISTRO}-fastrtps \
+    ${fastdds_package} \
     ros-${ROS_DISTRO}-rmw-fastrtps-cpp \
     ros-${ROS_DISTRO}-cyclonedds \
     ros-${ROS_DISTRO}-rmw-cyclonedds-cpp \
-    && curl -s https://packagecloud.io/install/repositories/dirk-thomas/vcstool/script.deb.sh | bash \
-    && apt-get install -y --no-install-recommends python3-vcstool
+    && if [ -z "${dotnet_package}" ]; then \
+         curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh \
+         && bash /tmp/dotnet-install.sh --channel 10.0 --install-dir /usr/share/dotnet \
+         && ln -sf /usr/share/dotnet/dotnet /usr/bin/dotnet \
+         && rm -f /tmp/dotnet-install.sh; \
+       fi \
+    && dotnet --version
 
 COPY entrypoint.sh /entrypoint.sh
 COPY ci_smoke.sh /usr/local/bin/r2fu-ci-smoke

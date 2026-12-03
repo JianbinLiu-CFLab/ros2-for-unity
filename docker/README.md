@@ -1,8 +1,8 @@
 Ros2 For Unity Docker
 ===============
 
-Docker is a Linux/Jazzy build and smoke candidate for this fork. It does not build Windows artifacts and it does not run Unity Editor.
-Lyrical Docker evidence is not claimed until a Lyrical base image, .NET SDK package, and smoke run are validated.
+Docker is a Linux build and smoke candidate for this fork on Humble, Jazzy and Lyrical (`ros:<distro>-ros-base`). It does not build Windows artifacts and it does not run Unity Editor.
+CI (`.github/workflows/docker-ci.yml`) builds one image per distro; a distro counts as covered only when its job emits the pass token below.
 
 Current status: Docker must pass the `r2fu-ci` command before it is treated as CI-candidate GREEN. Until then, Docker output is diagnostic evidence only.
 
@@ -16,7 +16,7 @@ From the `docker/` directory:
 ./run_container.sh r2fu-ci
 ```
 
-The final command emits `R2FU_DOCKER_CI_SMOKE_PASS distro=jazzy platform=linux ...` when the Linux/Jazzy build, tests, and smoke checks pass.
+The final command emits `R2FU_DOCKER_CI_SMOKE_PASS distro=<distro> platform=linux ...` when the Linux build, tests, and smoke checks pass for that distro.
 
 ## Build docker image
 

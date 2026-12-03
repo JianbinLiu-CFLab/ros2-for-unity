@@ -161,5 +161,5 @@ echo "Checking ROS 2 CLI context availability."
 # 30 s covers Fast DDS loopback discovery on cold CI runners; increase with R2FU_DOCKER_ROS_CLI_TIMEOUT if needed.
 timeout "$ros_cli_timeout" ros2 topic list >"$topic_log"
 
-# Linux/Jazzy artifact closure only. This does not validate Windows artifacts or Unity Editor/Player behavior.
+# Linux artifact closure for the image's ROS distro only. This does not validate Windows artifacts or Unity Editor/Player behavior.
 echo "R2FU_DOCKER_CI_SMOKE_PASS distro=${ROS_DISTRO:-unset} platform=linux managed=$managed_count native=$native_count rmw=${RMW_IMPLEMENTATION:-unset} ldd_log=$ldd_log topic_log=$topic_log"
