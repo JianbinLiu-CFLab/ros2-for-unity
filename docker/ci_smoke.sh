@@ -5,6 +5,8 @@
 # - Added a Docker CI-candidate smoke check for R2FU Linux artifact closure.
 # - Sourced Jazzy setup with nounset temporarily disabled for upstream optional variables.
 # - Derived the managed probe target framework from the installed .NET SDK.
+# - Added an ldd closure check with only the plugin directory on the library search path
+#   (docker/check_native_closure.sh).
 
 set -euo pipefail
 
@@ -14,14 +16,15 @@ plugin_dir="$asset_dir/Plugins"
 native_dir="$plugin_dir/Linux/x86_64"
 ldd_log=$(mktemp "${TMPDIR:-/tmp}/r2fu-ci-smoke-ldd.XXXXXX")
 topic_log=$(mktemp "${TMPDIR:-/tmp}/r2fu-ci-smoke-topic-list.XXXXXX")
+isolated_ldd_log=$(mktemp "${TMPDIR:-/tmp}/r2fu-ci-smoke-isolated-ldd.XXXXXX")
 managed_probe_dir=$(mktemp -d "${TMPDIR:-/tmp}/r2fu-managed-probe.XXXXXX")
 cleanup() {
   local status=$?
   if [ "$status" -eq 0 ]; then
-    rm -f "$ldd_log" "$topic_log"
+    rm -f "$ldd_log" "$isolated_ldd_log" "$topic_log"
     rm -rf "$managed_probe_dir"
   else
-    echo "Keeping smoke diagnostic logs: $ldd_log $topic_log" >&2
+    echo "Keeping smoke diagnostic logs: $ldd_log $isolated_ldd_log $topic_log" >&2
     echo "Keeping managed probe directory: $managed_probe_dir" >&2
   fi
 }
@@ -156,6 +159,13 @@ if grep -q "not found" "$ldd_log"; then
   echo "ldd log: $ldd_log" >&2
   exit 1
 fi
+
+echo "Checking native dependency closure without the ROS underlay."
+# The check above runs with /opt/ros sourced, so a library missing from the plugin directory can still
+# resolve there. r2fu-check-native-closure puts only the plugin directory on the search path and
+# normalizes every resolved path: dependencies must resolve into it or into the base system.
+closure_check=$(command -v r2fu-check-native-closure || echo "$(dirname "${BASH_SOURCE[0]}")/check_native_closure.sh")
+"$closure_check" "$native_dir" "$workspace" "$isolated_ldd_log"
 
 echo "Checking ROS 2 CLI context availability."
 # 30 s covers Fast DDS loopback discovery on cold CI runners; increase with R2FU_DOCKER_ROS_CLI_TIMEOUT if needed.

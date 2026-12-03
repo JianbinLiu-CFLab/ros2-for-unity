@@ -32,6 +32,9 @@ jobs:
       - name: Test plugin cleanup guard
         run: bash tests/DeployCleanupGuard/test_deploy_cleanup_guard.sh
 
+      - name: Test native closure check
+        run: bash tests/NativeClosureCheck/test_native_closure_check.sh
+
   docker-ci:
     name: Linux ${{ matrix.ros_distro }} Docker CI smoke
     runs-on: ubuntu-latest
