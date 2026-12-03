@@ -71,12 +71,24 @@ namespace ROS2
         internal static readonly Exception RetryableError = new InvalidOperationException("Injected retryable shutdown failure");
         internal static readonly Exception TerminalError = new InvalidOperationException("Injected terminal shutdown failure");
         internal static readonly Exception NodeError = new InvalidOperationException("Injected terminal node failure");
+        internal static readonly Exception InitError = new InvalidOperationException("Injected Init failure");
+        // Null: Init succeeds. Otherwise Init fails after the native context exists and rolls it back like
+        // ros2cs RollBackFailedInit: the rollback result decides whether the context stays owned.
+        internal static NativeReleaseResult? InitRollback;
 
         internal static void Init()
         {
             if (shutdownPending)
                 throw new InvalidOperationException("Native shutdown is still pending");
             terminalShutdownError = null;
+            if (InitRollback is NativeReleaseResult rollback)
+            {
+                shutdownPending = rollback == NativeReleaseResult.RetryableFailure;
+                terminalShutdownError = rollback == NativeReleaseResult.TerminalFailure ? TerminalError : null;
+                if (rollback == NativeReleaseResult.Succeeded)
+                    throw InitError;
+                throw new AggregateException(InitError, shutdownPending ? RetryableError : TerminalError);
+            }
             initialized = true;
         }
 

@@ -33,6 +33,9 @@ internal static class Program
                     "retry-recovery" => [RetryBudgetExhaustionAllowsExplicitRecovery],
                     "retry-terminal" => [LastNativeResultWins],
                     "init-rollback" => [InitRollbackPreservesPendingShutdown],
+                    "init-throws" => [CleanInitRollbackAllowsInit, RetryableInitRollbackKeepsContextOwned,
+                        InitRollbackRetryBudgetAllowsExplicitRecovery],
+                    "init-throws-terminal" => [TerminalInitRollbackFailsShutdown],
                     "node-terminal" => [TerminalNodeLeavesExecutorAndIsReportedOnShutdown],
                     "node-next-generation" => [SuccessfulInitClearsPriorNodeReleaseErrors],
                     "node-late-error" => [LateNodeReleaseErrorsStayWithTheirGeneration],
@@ -342,6 +345,180 @@ internal static class Program
         using var next = new ROS2ForUnity();
         Check(next.Ok() && Ros2ForUnityNativePluginBootstrap.ResetCalls == resetCalls + 1,
             "Init rollback did not recover the Context and native registration");
+    }
+
+    private static void CleanInitRollbackAllowsInit()
+    {
+        ROS2ForUnity.ContextGeneration previous = ShutDownGeneration();
+        int resetCalls = Ros2ForUnityNativePluginBootstrap.ResetCalls;
+        Ros2cs.InitRollback = NativeReleaseResult.Succeeded;
+        try
+        {
+            Check(ReferenceEquals(FailContextInit(), Ros2cs.InitError), "Clean rollback did not rethrow the original Init error");
+        }
+        finally
+        {
+            Ros2cs.InitRollback = null;
+        }
+
+        Check(ROS2UnityCore.LastContextShutdownResult == NativeReleaseResult.Succeeded
+            && ROS2UnityCore.LastContextShutdownError == null, "Clean rollback was not reported as released");
+        Check(previous.NativeShutdownResult == NativeReleaseResult.Succeeded && previous.NativeShutdownError == null,
+            "Failed Init changed the previous generation");
+        Check(Ros2ForUnityNativePluginBootstrap.ResetCalls == resetCalls + 1, "Clean rollback did not reset native registration");
+        using var next = new ROS2ForUnity();
+        Check(next.Ok(), "Context did not initialize after a clean Init rollback");
+    }
+
+    private static void RetryableInitRollbackKeepsContextOwned()
+    {
+        ROS2ForUnity.ContextGeneration previous = ShutDownGeneration();
+        using var retryStarted = new ManualResetEventSlim();
+        using var releaseRetry = new ManualResetEventSlim();
+        using var released = new ManualResetEventSlim();
+        int attempts = 0;
+        int resetCalls = Ros2ForUnityNativePluginBootstrap.ResetCalls;
+        Ros2cs.InitRollback = NativeReleaseResult.RetryableFailure;
+        Ros2cs.ShutdownOutcome = () =>
+        {
+            if (Interlocked.Increment(ref attempts) == 1)
+                return NativeReleaseResult.RetryableFailure;
+            retryStarted.Set();
+            Check(releaseRetry.Wait(TimeSpan.FromSeconds(5)), "Rollback test did not release the retry");
+            released.Set();
+            return NativeReleaseResult.Succeeded;
+        };
+
+        try
+        {
+            var error = FailContextInit() as AggregateException;
+            Check(error != null && ReferenceEquals(error.InnerExceptions[0], Ros2cs.InitError),
+                "Retryable rollback lost the original Init error");
+            Check(retryStarted.Wait(TimeSpan.FromSeconds(5)), "Pending rollback did not schedule a native shutdown retry");
+            // The retry holds the lifecycle lock while it waits here, so Init rejection is checked in the budget test.
+            Check(Ros2ForUnityNativePluginBootstrap.ResetCalls == resetCalls, "Pending rollback reset native registration");
+            Check(previous.NativeShutdownResult == NativeReleaseResult.Succeeded && previous.NativeShutdownError == null,
+                "Pending rollback was recorded in the previous generation");
+        }
+        finally
+        {
+            Ros2cs.InitRollback = null;
+            releaseRetry.Set();
+        }
+
+        Check(released.Wait(TimeSpan.FromSeconds(5)), "Pending rollback did not reach native shutdown success");
+        WaitFor(() => Ros2ForUnityNativePluginBootstrap.ResetCalls == resetCalls + 1, "Released rollback did not reset native registration");
+        Check(ROS2UnityCore.LastContextShutdownResult == NativeReleaseResult.Succeeded
+            && ROS2UnityCore.LastContextShutdownError == null, "Released rollback kept the retryable outcome");
+        Ros2cs.ShutdownOutcome = () => NativeReleaseResult.Succeeded;
+        using var next = new ROS2ForUnity();
+        Check(next.Ok(), "Context did not initialize after the pending rollback was released");
+    }
+
+    private static void InitRollbackRetryBudgetAllowsExplicitRecovery()
+    {
+        using var exhausted = new ManualResetEventSlim();
+        using var released = new ManualResetEventSlim();
+        int attempts = 0;
+        int resetCalls = Ros2ForUnityNativePluginBootstrap.ResetCalls;
+        Ros2cs.InitRollback = NativeReleaseResult.RetryableFailure;
+        Ros2cs.ShutdownOutcome = () =>
+        {
+            int attempt = Interlocked.Increment(ref attempts);
+            if (attempt == 3)
+                exhausted.Set();
+            if (attempt < 4)
+                return NativeReleaseResult.RetryableFailure;
+            released.Set();
+            return NativeReleaseResult.Succeeded;
+        };
+
+        try
+        {
+            Check(FailContextInit() is AggregateException, "Retryable rollback did not report the rollback error");
+        }
+        finally
+        {
+            Ros2cs.InitRollback = null;
+        }
+
+        Check(exhausted.Wait(TimeSpan.FromSeconds(5)), "Rollback did not exhaust its three-attempt budget");
+        Check(ROS2UnityCore.LastContextShutdownResult == NativeReleaseResult.RetryableFailure
+            && ReferenceEquals(ROS2UnityCore.LastContextShutdownError, Ros2cs.RetryableError),
+            "Exhausted rollback did not expose the retryable outcome");
+        RejectContextInit("shutting down");
+        Thread.Sleep(200);
+        Check(attempts == 3 && Ros2ForUnityNativePluginBootstrap.ResetCalls == resetCalls,
+            "Exhausted rollback retried on its own or reset native registration");
+        // The last attempt clears the in-progress flag after it returns, so poll until the request is accepted.
+        WaitFor(ROS2UnityCore.RetryPendingContextShutdown, "Explicit retry was not accepted after the budget ran out");
+        Check(released.Wait(TimeSpan.FromSeconds(5)), "Explicit retry did not resume the rollback");
+        WaitFor(() => Ros2ForUnityNativePluginBootstrap.ResetCalls == resetCalls + 1, "Recovered rollback did not reset native registration");
+        Check(attempts == 4 && ROS2UnityCore.LastContextShutdownResult == NativeReleaseResult.Succeeded,
+            "Recovered rollback kept the retryable outcome or released more than once");
+        Ros2cs.ShutdownOutcome = () => NativeReleaseResult.Succeeded;
+        using var next = new ROS2ForUnity();
+        Check(next.Ok(), "Context did not initialize after explicit rollback recovery");
+    }
+
+    private static void TerminalInitRollbackFailsShutdown()
+    {
+        ROS2ForUnity.ContextGeneration previous = ShutDownGeneration();
+        int resetCalls = Ros2ForUnityNativePluginBootstrap.ResetCalls;
+        Ros2cs.InitRollback = NativeReleaseResult.TerminalFailure;
+        try
+        {
+            var error = FailContextInit() as AggregateException;
+            Check(error != null && ReferenceEquals(error.InnerExceptions[0], Ros2cs.InitError),
+                "Terminal rollback lost the original Init error");
+        }
+        finally
+        {
+            Ros2cs.InitRollback = null;
+        }
+
+        Check(ROS2UnityCore.LastContextShutdownResult == NativeReleaseResult.TerminalFailure
+            && ReferenceEquals(ROS2UnityCore.LastContextShutdownError, Ros2cs.TerminalError),
+            "Terminal rollback did not report the rollback error");
+        Check(previous.NativeShutdownResult == NativeReleaseResult.Succeeded && previous.NativeShutdownError == null,
+            "Terminal rollback was recorded in the previous generation");
+        Check(Ros2ForUnityNativePluginBootstrap.ResetCalls == resetCalls, "Terminal rollback reset native registration");
+        Check(!ROS2UnityCore.RetryPendingContextShutdown(), "Terminal rollback scheduled another native release");
+        RejectContextInit("shutdown failed");
+    }
+
+    // Initializes and shuts down one Context and returns its generation, for checks that a later Init leaves it alone.
+    private static ROS2ForUnity.ContextGeneration ShutDownGeneration()
+    {
+        ROS2ForUnity.ContextGeneration generation;
+        using (var owner = new ROS2ForUnity())
+            generation = owner.Generation;
+        Check(generation.NativeShutdownResult == NativeReleaseResult.Succeeded, "Setup Context did not shut down");
+        return generation;
+    }
+
+    private static Exception FailContextInit()
+    {
+        try
+        {
+            using var unexpected = new ROS2ForUnity();
+        }
+        catch (Exception error)
+        {
+            return error;
+        }
+
+        throw new InvalidOperationException("Context initialization did not fail");
+    }
+
+    private static void WaitFor(Func<bool> condition, string message)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        while (!condition())
+        {
+            Check(DateTime.UtcNow < deadline, message);
+            Thread.Sleep(10);
+        }
     }
 
     private static void TerminalNodeLeavesExecutorAndIsReportedOnShutdown()
