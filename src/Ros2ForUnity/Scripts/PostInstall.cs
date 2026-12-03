@@ -7,7 +7,8 @@
 // - Keeps ros2cs metadata beside platform plugin libraries after each Player build.
 // - Selects the source plugin folder from the build target, so cross-platform
 //   builds (Linux Player from a Windows Editor) copy the target's files, and
-//   fails the build when a source file is missing.
+//   fails the build when a source file is missing or the target is not
+//   StandaloneWindows64 or StandaloneLinux64.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -54,6 +55,20 @@ internal class PostInstall : IPostprocessBuildWithReport
         }
     }
 
+    internal static string TargetPluginFolder(BuildTarget target)
+    {
+        switch (target) {
+            case BuildTarget.StandaloneWindows64:
+                return "Windows";
+            case BuildTarget.StandaloneLinux64:
+                return "Linux";
+            default:
+                throw new BuildFailedException(
+                    "ROS2ForUnity does not support build target " + target +
+                    ". Supported targets: StandaloneWindows64, StandaloneLinux64.");
+        }
+    }
+
     private static void CopyFileReplacing(string source, string destination)
     {
         if (File.Exists(destination)) {
@@ -71,10 +86,10 @@ internal class PostInstall : IPostprocessBuildWithReport
         var r2fuMetadataName = "metadata_ros2_for_unity.xml";
         var r2csMetadataName = "metadata_ros2cs.xml";
 
-        var targetIsLinux = report.summary.platform == BuildTarget.StandaloneLinux64;
         // GetPluginPath() follows the Editor's host OS; the Player needs the build target's plugin folder.
-        var targetPluginPath = ROS2ForUnity.GetRos2ForUnityPath() + "/Plugins/" +
-            (targetIsLinux ? "Linux" : "Windows") + "/x86_64";
+        var targetPluginFolder = TargetPluginFolder(report.summary.platform);
+        var targetIsLinux = report.summary.platform == BuildTarget.StandaloneLinux64;
+        var targetPluginPath = ROS2ForUnity.GetRos2ForUnityPath() + "/Plugins/" + targetPluginFolder + "/x86_64";
 
         // FileUtil.CopyFileOrDirectory: All file separators should be forward ones "/".
         var r2fuMeta = ROS2ForUnity.GetRos2ForUnityPath() + "/" + r2fuMetadataName;
