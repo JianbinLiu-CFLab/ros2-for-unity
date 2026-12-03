@@ -21,9 +21,10 @@
 # - Updated the pin to include NativeLibraryHandle Unity shutdown hardening.
 # - Updated the pin to the merged ros2cs PR #41 baseline, including PR #40 ready-only wait-set dispatch and PR #41 batched readiness compaction.
 # - Updated the pin to the merged ros2cs PR #42 native release contract.
+# - Updated the pin to the merged ros2cs PR #43 strict UTF-8 string and lifecycle contracts and PR #44 Humble/Jazzy/Lyrical Linux CI with the Humble rosidl_python pin.
 #
 repositories:
   src/ros2cs/:
     type: git
     url:     https://github.com/JianbinLiu-CFLab/ros2cs.git
-    version: ac6ba7a31531a470c68e376aeef2beae2c2fb75b
+    version: d1cdc3931b949957022e18684f907073e1c18a6a
