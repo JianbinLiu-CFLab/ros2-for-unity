@@ -4,3 +4,4 @@
 !Dockerfile
 !entrypoint.sh
 !ci_smoke.sh
+!check_native_closure.sh
