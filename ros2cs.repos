@@ -28,4 +28,4 @@ repositories:
   src/ros2cs/:
     type: git
     url:     https://github.com/JianbinLiu-CFLab/ros2cs.git
-    version: 9a441e153101800977958ce825bb20fa6d8b04f9
+    version: 6afc1a3a790795504e9bc967f5942d9d17346c53
