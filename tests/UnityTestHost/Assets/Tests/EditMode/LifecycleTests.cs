@@ -68,7 +68,12 @@ public class LifecycleTests
         var live = new ROS2UnityCore();
         Assert.That(live.Ok(), Is.True);
         ROS2Node liveNode = live.CreateNode("r2fu_reload_graph");
-        liveNode.CreatePublisher<std_msgs.msg.String>("/r2fu_reload_graph_topic");
+        liveNode.CreatePublisher<std_msgs.msg.String>(GraphTopic);
+        // Positive control: the observer's graph query must see a second publisher on the topic.
+        ROS2Node controlNode = live.CreateNode("r2fu_reload_graph_control");
+        controlNode.CreatePublisher<std_msgs.msg.String>(GraphTopic);
+        int controlCount = WaitForStablePublisherCount(NativeNode(liveNode), 2, System.TimeSpan.Zero);
+        Assert.That(controlCount, Is.EqualTo(2), "graph query did not see two publishers before the reload");
         EditorUtility.RequestScriptReload();
         yield return new WaitForDomainReload();
 
@@ -77,22 +82,11 @@ public class LifecycleTests
         {
             Assert.That(afterReload.Ok(), Is.True);
             ROS2Node afterReloadNode = afterReload.CreateNode("r2fu_reload_graph");
-            using (var publisher = afterReloadNode.CreatePublisher<std_msgs.msg.String>("/r2fu_reload_graph_topic"))
+            using (var publisher = afterReloadNode.CreatePublisher<std_msgs.msg.String>(GraphTopic))
             {
-                INode nativeNode = (INode)typeof(ROS2Node)
-                    .GetProperty("NativeNode", BindingFlags.Instance | BindingFlags.NonPublic)
-                    .GetValue(afterReloadNode);
-                var deadline = Stopwatch.StartNew();
-                int publisherCount = 0;
-                while (deadline.Elapsed < System.TimeSpan.FromSeconds(5))
-                {
-                    publisherCount = nativeNode.CountPublishers("/r2fu_reload_graph_topic");
-                    if (publisherCount == 1)
-                    {
-                        break;
-                    }
-                    System.Threading.Thread.Sleep(100);
-                }
+                // A leftover endpoint can appear after the first sample, so the count must stay at 1.
+                int publisherCount = WaitForStablePublisherCount(
+                    NativeNode(afterReloadNode), 1, System.TimeSpan.FromSeconds(2));
                 Assert.That(publisherCount, Is.EqualTo(1), "domain reload left duplicate graph participants");
             }
         }
@@ -100,6 +94,46 @@ public class LifecycleTests
         {
             afterReload.DestroyNow();
         }
+    }
+
+    private const string GraphTopic = "/r2fu_reload_graph_topic";
+
+    private static INode NativeNode(ROS2Node node)
+    {
+        return (INode)typeof(ROS2Node)
+            .GetProperty("NativeNode", BindingFlags.Instance | BindingFlags.NonPublic)
+            .GetValue(node);
+    }
+
+    // Returns expected once the count has equalled it for stableFor; otherwise the last differing count
+    // seen before the 10 s timeout.
+    private static int WaitForStablePublisherCount(INode observer, int expected, System.TimeSpan stableFor)
+    {
+        var deadline = Stopwatch.StartNew();
+        Stopwatch stable = null;
+        int differing = -1;
+        while (deadline.Elapsed < System.TimeSpan.FromSeconds(10))
+        {
+            int count = observer.CountPublishers(GraphTopic);
+            if (count != expected)
+            {
+                differing = count;
+                stable = null;
+            }
+            else
+            {
+                if (stable == null)
+                {
+                    stable = Stopwatch.StartNew();
+                }
+                if (stable.Elapsed >= stableFor)
+                {
+                    return count;
+                }
+            }
+            System.Threading.Thread.Sleep(100);
+        }
+        return differing;
     }
 
     private static void WaitForShutdownResult()
