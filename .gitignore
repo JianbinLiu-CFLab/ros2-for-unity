@@ -25,3 +25,4 @@ src/Ros2ForUnity/Plugins
 /tests/UnityTestHost/*.log
 /tests/UnityTestHost/test-input.json
 /tests/UnityTestHost/test-results-*.xml
+/tests/UnityTestHost/Build/

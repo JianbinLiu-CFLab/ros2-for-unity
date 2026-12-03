@@ -14,6 +14,11 @@ cp -a "$asset_source" "$asset_root"
 if [[ -n "$source_checkout" ]]; then
   rm -rf "$asset_root/Scripts"
   cp -a "$source_checkout/src/Ros2ForUnity/Scripts" "$asset_root/Scripts"
+  # link.xml controls managed code stripping in Player builds, so it comes from the checkout too.
+  for name in link.xml link.xml.meta; do
+    rm -f -- "$asset_root/$name"
+    if [[ -f "$source_checkout/src/Ros2ForUnity/$name" ]]; then cp -a "$source_checkout/src/Ros2ForUnity/$name" "$asset_root/$name"; fi
+  done
 fi
 # Test assemblies cannot reference Assembly-CSharp, so the host compiles the asset into its own assembly.
 printf '{ "name": "Ros2ForUnity", "autoReferenced": true }\n' > "$asset_root/Ros2ForUnity.asmdef"
@@ -22,7 +27,7 @@ commit="unknown"
 dirty="null"
 if [[ -n "$source_checkout" ]]; then
   commit="$(git -C "$source_checkout" rev-parse HEAD)"
-  if [[ -n "$(git -C "$source_checkout" status --porcelain -- src/Ros2ForUnity/Scripts)" ]]; then dirty="true"; else dirty="false"; fi
+  if [[ -n "$(git -C "$source_checkout" status --porcelain -- src/Ros2ForUnity/Scripts src/Ros2ForUnity/link.xml src/Ros2ForUnity/link.xml.meta)" ]]; then dirty="true"; else dirty="false"; fi
 fi
 json_escape() {
   local value="${1//\\/\\\\}"
