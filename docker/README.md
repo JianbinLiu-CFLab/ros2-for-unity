@@ -88,7 +88,7 @@ When `R2FU_LOCAL_CHECKOUT` is set, the container copies that checkout into its w
 - artifact closure smoke through `r2fu-ci-smoke`.
 
 The smoke checks required managed DLLs, managed assembly loadability, required Linux native libraries, minimum managed/native artifact counts, `ldd` closure for Linux native libraries, and basic ROS 2 CLI context availability.
-The `ldd` check runs with the ROS underlay sourced, so a library missing from the plugin directory can still resolve from `/opt/ros`; it does not yet prove the closure outside a ROS install.
+A second `ldd` pass runs with only the plugin directory on the library search path and fails if any dependency is unresolved or resolves into `/opt/ros` or the build workspace. Base-system libraries may still resolve from the container's system paths; the smoke prints them. Some of them come from Ubuntu packages that a machine without ROS may lack (for example orocos-kdl, tinyxml2, fmt, lttng-ust), so the check does not prove the artifact loads on a minimal system.
 
 Default smoke thresholds are `R2FU_DOCKER_MIN_MANAGED_FILES=10` and `R2FU_DOCKER_MIN_NATIVE_FILES=20`. Override them only when intentionally changing the artifact layout.
 The ROS CLI smoke timeout defaults to `R2FU_DOCKER_ROS_CLI_TIMEOUT=30s`, which is intended to cover Fast DDS loopback discovery on cold CI runners.
@@ -97,7 +97,7 @@ The ROS CLI smoke timeout defaults to `R2FU_DOCKER_ROS_CLI_TIMEOUT=30s`, which i
 
 | Signal | Platform | Distro | Proves | Does not prove |
 |---|---|---|---|---|
-| `R2FU_DOCKER_CI_SMOKE_PASS distro=<distro> platform=linux ...` | Linux container | Humble, Jazzy, Lyrical (one CI job each) | Standalone build, ros2cs tests, managed DLL loadability, `ldd` resolution with the ROS underlay sourced, and ROS CLI context | Native closure without a ROS install, Windows artifact closure, Unity Editor import, Unity Mono/IL2CPP Player smoke |
+| `R2FU_DOCKER_CI_SMOKE_PASS distro=<distro> platform=linux ...` | Linux container | Humble, Jazzy, Lyrical (one CI job each) | Standalone build, ros2cs tests, managed DLL loadability, ROS-independent `ldd` closure (plugin directory plus base system), and ROS CLI context | Loading on a minimal system without the base-system packages the smoke lists, Windows artifact closure, Unity Editor import, Unity Mono/IL2CPP Player smoke |
 | Windows artifact rebuild scripts | Windows native | Humble, Jazzy, Lyrical (run per distro) | Windows package build/test/asset sanity when run separately | Linux Docker closure or Unity runtime behavior |
 | Unity Load/Runtime/Player evidence | Windows Unity environment | Jazzy unless stated otherwise | Unity-side import and runtime behavior for the tested artifact | Docker/Linux readiness |
 

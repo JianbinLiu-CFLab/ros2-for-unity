@@ -5,6 +5,7 @@
 # - Added a Docker CI-candidate smoke check for R2FU Linux artifact closure.
 # - Sourced Jazzy setup with nounset temporarily disabled for upstream optional variables.
 # - Derived the managed probe target framework from the installed .NET SDK.
+# - Added an ldd closure check with only the plugin directory on the library search path.
 
 set -euo pipefail
 
@@ -14,14 +15,15 @@ plugin_dir="$asset_dir/Plugins"
 native_dir="$plugin_dir/Linux/x86_64"
 ldd_log=$(mktemp "${TMPDIR:-/tmp}/r2fu-ci-smoke-ldd.XXXXXX")
 topic_log=$(mktemp "${TMPDIR:-/tmp}/r2fu-ci-smoke-topic-list.XXXXXX")
+isolated_ldd_log=$(mktemp "${TMPDIR:-/tmp}/r2fu-ci-smoke-isolated-ldd.XXXXXX")
 managed_probe_dir=$(mktemp -d "${TMPDIR:-/tmp}/r2fu-managed-probe.XXXXXX")
 cleanup() {
   local status=$?
   if [ "$status" -eq 0 ]; then
-    rm -f "$ldd_log" "$topic_log"
+    rm -f "$ldd_log" "$isolated_ldd_log" "$topic_log"
     rm -rf "$managed_probe_dir"
   else
-    echo "Keeping smoke diagnostic logs: $ldd_log $topic_log" >&2
+    echo "Keeping smoke diagnostic logs: $ldd_log $isolated_ldd_log $topic_log" >&2
     echo "Keeping managed probe directory: $managed_probe_dir" >&2
   fi
 }
@@ -156,6 +158,36 @@ if grep -q "not found" "$ldd_log"; then
   echo "ldd log: $ldd_log" >&2
   exit 1
 fi
+
+echo "Checking native dependency closure without the ROS underlay."
+# The check above runs with /opt/ros sourced, so a library missing from the plugin directory can still
+# resolve there. Here only the plugin directory is on the search path: every dependency must resolve
+# into it or into the base system, never into /opt/ros or the build workspace.
+find "$native_dir" -maxdepth 1 -type f -name "*.so*" -print0 |
+  sort -z |
+  while IFS= read -r -d '' native_lib; do
+    echo "==> $native_lib"
+    env -i PATH=/usr/bin:/bin LD_LIBRARY_PATH="$native_dir" ldd "$native_lib" ||
+      { echo "ldd failed for $native_lib" >&2; exit 2; }
+  done >"$isolated_ldd_log"
+if ! grep -q '^==> ' "$isolated_ldd_log"; then
+  echo "No native libraries were inspected in $native_dir." >&2
+  exit 1
+fi
+echo "Inspected $(grep -c '^==> ' "$isolated_ldd_log") native libraries without the ROS underlay."
+isolated_leaks=$(awk -v native="$native_dir/" -v workspace="$workspace/" '
+  /^==> / { lib = $2; next }
+  /not found/ { print lib ": " $0; next }
+  $2 == "=>" && index($3, native) != 1 && (index($3, "/opt/") == 1 || index($3, workspace) == 1) { print lib ": " $0 }
+' "$isolated_ldd_log" | sort -u)
+if [ -n "$isolated_leaks" ]; then
+  echo "Native dependency closure resolves outside the plugin directory without the ROS underlay:" >&2
+  echo "$isolated_leaks" >&2
+  echo "isolated ldd log: $isolated_ldd_log" >&2
+  exit 1
+fi
+isolated_system_libs=$(awk -v native="$native_dir/" '$2 == "=>" && index($3, native) != 1 { print $1 }' "$isolated_ldd_log" | sort -u | tr '\n' ' ')
+echo "Base-system libraries resolved outside the plugin directory: $isolated_system_libs"
 
 echo "Checking ROS 2 CLI context availability."
 # 30 s covers Fast DDS loopback discovery on cold CI runners; increase with R2FU_DOCKER_ROS_CLI_TIMEOUT if needed.
