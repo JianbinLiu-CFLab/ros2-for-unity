@@ -94,25 +94,36 @@ public class LifecyclePlayModeTests
         ROS2Node node = pausedRos2Unity.CreateNode("r2fu_test_timescale_release");
         var actionEntered = new ManualResetEventSlim();
         var releaseAction = new ManualResetEventSlim();
+        int calls = 0;
         pausedRos2Unity.RegisterExecutable(() =>
         {
-            actionEntered.Set();
-            releaseAction.Wait();
+            if (Interlocked.Increment(ref calls) == 1)
+            {
+                actionEntered.Set();
+                releaseAction.Wait();
+            }
         });
 
         try
         {
             yield return WaitUntil(() => actionEntered.IsSet);
             Assert.That(actionEntered.IsSet, Is.True, "executor action did not run at timeScale 0");
+            // The in-flight snapshot contains the node, so TryRemoveNode only queues the release.
             Assert.That(pausedRos2Unity.TryRemoveNode(node), Is.True);
-            releaseAction.Set();
-            yield return WaitUntil(() => IsDisposed(node));
-            Assert.That(IsDisposed(node), Is.True, "deferred node release did not complete at timeScale 0");
+            Assert.That(IsDisposed(node), Is.False, "node was released synchronously, not deferred");
+            // Update() completes the queued release at timeScale 0. The spin gate is free while actions run, so it
+            // does not wait for the blocked action.
+            yield return WaitUntil(() => IsReleasedSuccessfully(node));
+            Assert.That(IsReleasedSuccessfully(node), Is.True, "deferred node release did not complete at timeScale 0");
         }
         finally
         {
             releaseAction.Set();
         }
+
+        // The released node is still in the finishing snapshot; the executor must keep running after it.
+        yield return WaitUntil(() => Volatile.Read(ref calls) > 2);
+        Assert.That(Volatile.Read(ref calls), Is.GreaterThan(2), "executor stopped after the deferred node release");
     }
 
     [UnityTest]
@@ -132,11 +143,13 @@ public class LifecyclePlayModeTests
             });
         var publisher = node.CreatePublisher<std_msgs.msg.String>("r2fu_test/utf8");
 
-        for (int frame = 0; frame < 60; frame++)
+        float deadline = Time.realtimeSinceStartup + TimeoutSeconds;
+        while (Time.realtimeSinceStartup < deadline)
         {
-            var message = new std_msgs.msg.String { Data = expected };
-            publisher.Publish(message);
-            message.Dispose();
+            using (var message = new std_msgs.msg.String { Data = expected })
+            {
+                publisher.Publish(message);
+            }
             yield return null;
             lock (receivedMutex)
             {
@@ -366,9 +379,19 @@ public class LifecyclePlayModeTests
 
     private static bool IsDisposed(ROS2Node node)
     {
-        return (bool)typeof(ROS2Node)
-            .GetProperty("IsDisposed", BindingFlags.Instance | BindingFlags.NonPublic)
-            .GetValue(node);
+        return GetNodeFlag(node, "IsDisposed");
+    }
+
+    private static bool IsReleasedSuccessfully(ROS2Node node)
+    {
+        return GetNodeFlag(node, "IsReleasedSuccessfully");
+    }
+
+    private static bool GetNodeFlag(ROS2Node node, string name)
+    {
+        PropertyInfo property = typeof(ROS2Node).GetProperty(name, BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.That(property, Is.Not.Null, "ROS2Node has no " + name + " property");
+        return (bool)property.GetValue(node);
     }
 
     // Reads the sensor's live publisher from either field layout: publisherOwnership (Plan30 B2) or publisher (before B2).
