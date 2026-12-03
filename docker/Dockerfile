@@ -9,6 +9,7 @@
 ## - Installed the tf2 benchmark CMake dependency required by source builds with tests.
 ## - Selected the Fast DDS package name and the .NET 10 install path per distro for Humble/Jazzy/Lyrical images.
 ## - Installed rmw_zenoh_cpp in Lyrical images for the standalone zenoh runtime closure.
+## - Installed the ROS-independent native closure check used by the CI smoke.
 
 ARG ROS2_DISTRO=jazzy
 FROM ros:${ROS2_DISTRO}-ros-base
@@ -70,7 +71,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 
 COPY entrypoint.sh /entrypoint.sh
 COPY ci_smoke.sh /usr/local/bin/r2fu-ci-smoke
-RUN chmod +x /entrypoint.sh /usr/local/bin/r2fu-ci-smoke
+COPY check_native_closure.sh /usr/local/bin/r2fu-check-native-closure
+RUN chmod +x /entrypoint.sh /usr/local/bin/r2fu-ci-smoke /usr/local/bin/r2fu-check-native-closure
 
 # /workdir must be writable for arbitrary host uid/gid mappings used by run_container.sh.
 # Use a sticky world-writable work root instead of recursively chmodding /home.

@@ -5,7 +5,8 @@
 # - Added a Docker CI-candidate smoke check for R2FU Linux artifact closure.
 # - Sourced Jazzy setup with nounset temporarily disabled for upstream optional variables.
 # - Derived the managed probe target framework from the installed .NET SDK.
-# - Added an ldd closure check with only the plugin directory on the library search path.
+# - Added an ldd closure check with only the plugin directory on the library search path
+#   (docker/check_native_closure.sh).
 
 set -euo pipefail
 
@@ -161,33 +162,10 @@ fi
 
 echo "Checking native dependency closure without the ROS underlay."
 # The check above runs with /opt/ros sourced, so a library missing from the plugin directory can still
-# resolve there. Here only the plugin directory is on the search path: every dependency must resolve
-# into it or into the base system, never into /opt/ros or the build workspace.
-find "$native_dir" -maxdepth 1 -type f -name "*.so*" -print0 |
-  sort -z |
-  while IFS= read -r -d '' native_lib; do
-    echo "==> $native_lib"
-    env -i PATH=/usr/bin:/bin LD_LIBRARY_PATH="$native_dir" ldd "$native_lib" ||
-      { echo "ldd failed for $native_lib" >&2; exit 2; }
-  done >"$isolated_ldd_log"
-if ! grep -q '^==> ' "$isolated_ldd_log"; then
-  echo "No native libraries were inspected in $native_dir." >&2
-  exit 1
-fi
-echo "Inspected $(grep -c '^==> ' "$isolated_ldd_log") native libraries without the ROS underlay."
-isolated_leaks=$(awk -v native="$native_dir/" -v workspace="$workspace/" '
-  /^==> / { lib = $2; next }
-  /not found/ { print lib ": " $0; next }
-  $2 == "=>" && index($3, native) != 1 && (index($3, "/opt/") == 1 || index($3, workspace) == 1) { print lib ": " $0 }
-' "$isolated_ldd_log" | sort -u)
-if [ -n "$isolated_leaks" ]; then
-  echo "Native dependency closure resolves outside the plugin directory without the ROS underlay:" >&2
-  echo "$isolated_leaks" >&2
-  echo "isolated ldd log: $isolated_ldd_log" >&2
-  exit 1
-fi
-isolated_system_libs=$(awk -v native="$native_dir/" '$2 == "=>" && index($3, native) != 1 { print $1 }' "$isolated_ldd_log" | sort -u | tr '\n' ' ')
-echo "Base-system libraries resolved outside the plugin directory: $isolated_system_libs"
+# resolve there. r2fu-check-native-closure puts only the plugin directory on the search path and
+# normalizes every resolved path: dependencies must resolve into it or into the base system.
+closure_check=$(command -v r2fu-check-native-closure || echo "$(dirname "${BASH_SOURCE[0]}")/check_native_closure.sh")
+"$closure_check" "$native_dir" "$workspace" "$isolated_ldd_log"
 
 echo "Checking ROS 2 CLI context availability."
 # 30 s covers Fast DDS loopback discovery on cold CI runners; increase with R2FU_DOCKER_ROS_CLI_TIMEOUT if needed.
