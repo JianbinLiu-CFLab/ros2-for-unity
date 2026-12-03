@@ -66,14 +66,23 @@ public class LifecycleTests
     public IEnumerator DomainReloadWithLiveContextAllowsNewInit()
     {
         var live = new ROS2UnityCore();
-        Assert.That(live.Ok(), Is.True);
-        ROS2Node liveNode = live.CreateNode("r2fu_reload_graph");
-        liveNode.CreatePublisher<std_msgs.msg.String>(GraphTopic);
-        // Positive control: the observer's graph query must see a second publisher on the topic.
-        ROS2Node controlNode = live.CreateNode("r2fu_reload_graph_control");
-        controlNode.CreatePublisher<std_msgs.msg.String>(GraphTopic);
-        int controlCount = WaitForStablePublisherCount(NativeNode(liveNode), 2, System.TimeSpan.Zero);
-        Assert.That(controlCount, Is.EqualTo(2), "graph query did not see two publishers before the reload");
+        try
+        {
+            Assert.That(live.Ok(), Is.True);
+            ROS2Node liveNode = live.CreateNode("r2fu_reload_graph");
+            liveNode.CreatePublisher<std_msgs.msg.String>(GraphTopic);
+            // Positive control: the observer's graph query must see a second publisher on the topic.
+            ROS2Node controlNode = live.CreateNode("r2fu_reload_graph_control");
+            controlNode.CreatePublisher<std_msgs.msg.String>(GraphTopic);
+            int controlCount = WaitForStablePublisherCount(NativeNode(liveNode), 2, System.TimeSpan.Zero);
+            Assert.That(controlCount, Is.EqualTo(2), "graph query did not see two publishers before the reload");
+        }
+        catch
+        {
+            // Only a failed setup shuts the context down; the reload itself must happen with a live context.
+            live.DestroyNow();
+            throw;
+        }
         EditorUtility.RequestScriptReload();
         yield return new WaitForDomainReload();
 

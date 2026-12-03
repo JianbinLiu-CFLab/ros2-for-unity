@@ -32,16 +32,18 @@ public class PostInstallTests
             var first = Build(outputPath, scenePath);
             Assert.That(first.summary.result, Is.EqualTo(BuildResult.Succeeded), first.summary.ToString());
 
+            string r2fuOutput = Path.Combine(outputDirectory, "R2FU-B5_Data", "metadata_ros2_for_unity.xml");
+            string r2csOutput = Path.Combine(outputDirectory, "R2FU-B5_Data", "Plugins", "x86_64", "metadata_ros2cs.xml");
+            // Stale content shows whether the second build replaces the files or keeps the first build's copies.
+            File.WriteAllText(r2fuOutput, "<stale_metadata />");
+            File.WriteAllText(r2csOutput, "<stale_metadata />");
+
             // The second build writes into the same existing output; PostInstall must replace its files.
             var second = Build(outputPath, scenePath);
             Assert.That(second.summary.result, Is.EqualTo(BuildResult.Succeeded), second.summary.ToString());
 
-            AssertSameBytes(
-                Path.Combine(AssetPath("GetRos2ForUnityPath"), "metadata_ros2_for_unity.xml"),
-                Path.Combine(outputDirectory, "R2FU-B5_Data", "metadata_ros2_for_unity.xml"));
-            AssertSameBytes(
-                Path.Combine(AssetPath("GetPluginPath"), "metadata_ros2cs.xml"),
-                Path.Combine(outputDirectory, "R2FU-B5_Data", "Plugins", "x86_64", "metadata_ros2cs.xml"));
+            AssertSameBytes(Path.Combine(AssetPath("GetRos2ForUnityPath"), "metadata_ros2_for_unity.xml"), r2fuOutput);
+            AssertSameBytes(Path.Combine(AssetPath("GetPluginPath"), "metadata_ros2cs.xml"), r2csOutput);
         }
         finally
         {
