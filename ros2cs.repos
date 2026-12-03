@@ -22,9 +22,10 @@
 # - Updated the pin to the merged ros2cs PR #41 baseline, including PR #40 ready-only wait-set dispatch and PR #41 batched readiness compaction.
 # - Updated the pin to the merged ros2cs PR #42 native release contract.
 # - Updated the pin to the merged ros2cs PR #43 strict UTF-8 string and lifecycle contracts and PR #44 Humble/Jazzy/Lyrical Linux CI with the Humble rosidl_python pin.
+# - Pointed the pin at the ros2cs Fast DDS 3 and zenoh-c Linux standalone closure fix (ros2cs PR #45) for the Lyrical Docker CI.
 #
 repositories:
   src/ros2cs/:
     type: git
     url:     https://github.com/JianbinLiu-CFLab/ros2cs.git
-    version: d1cdc3931b949957022e18684f907073e1c18a6a
+    version: 9b6e0e04f4da0302b84173fbf040e35090341565

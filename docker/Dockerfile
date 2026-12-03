@@ -8,6 +8,7 @@
 ## - Installed Ninja because the R2FU build scripts explicitly select that generator.
 ## - Installed the tf2 benchmark CMake dependency required by source builds with tests.
 ## - Selected the Fast DDS package name and the .NET 10 install path per distro for Humble/Jazzy/Lyrical images.
+## - Installed rmw_zenoh_cpp in Lyrical images for the standalone zenoh runtime closure.
 
 ARG ROS2_DISTRO=jazzy
 FROM ros:${ROS2_DISTRO}-ros-base
@@ -22,6 +23,7 @@ ENV NUGET_PACKAGES=/workdir/cache/nuget
 # Fast DDS ships as ros-<distro>-fastrtps up to Jazzy and as ros-<distro>-fastdds from Kilted on.
 # Ubuntu archives without the .NET 10 SDK package use the official dotnet-install script instead;
 # libicu-dev pulls the ICU runtime that the dotnet host needs on every Ubuntu release.
+# Lyrical standalone builds also collect rmw_zenoh_cpp and the zenoh-c runtime, so its image installs them.
 # python3-vcstool comes from the ROS apt repository, which every ros:<distro> image already configures.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
@@ -31,6 +33,10 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
          fastdds_package="ros-${ROS_DISTRO}-fastdds"; \
        else \
          fastdds_package="ros-${ROS_DISTRO}-fastrtps"; \
+       fi \
+    && zenoh_package="" \
+    && if [ "${ROS_DISTRO}" = "lyrical" ]; then \
+         zenoh_package="ros-${ROS_DISTRO}-rmw-zenoh-cpp"; \
        fi \
     && if apt-cache show "${DOTNET_SDK_PACKAGE}" >/dev/null 2>&1; then \
          dotnet_package="${DOTNET_SDK_PACKAGE}"; \
@@ -50,6 +56,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     ros-${ROS_DISTRO}-ament-cmake-google-benchmark \
     ros-${ROS_DISTRO}-test-msgs \
     ${fastdds_package} \
+    ${zenoh_package} \
     ros-${ROS_DISTRO}-rmw-fastrtps-cpp \
     ros-${ROS_DISTRO}-cyclonedds \
     ros-${ROS_DISTRO}-rmw-cyclonedds-cpp \
