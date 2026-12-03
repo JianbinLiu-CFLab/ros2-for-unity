@@ -20,13 +20,14 @@ public sealed class R2FUHostPlayerProbe : MonoBehaviour
     private void Start()
     {
         Debug.Log("R2FU_UNITY_PLAYER_RUN_PASS");
-        ros2Unity = GetComponent<ROS2UnityComponent>();
         quitAt = Time.realtimeSinceStartup + TimeoutSeconds;
+        // Runs before any ROS2UnityComponent exists, so each DestroyNow releases the last context reference.
         lifecyclePass = RunSameProcessLifecycleProbe();
         if (lifecyclePass)
         {
             Debug.Log("R2FU_SAME_PROCESS_INIT_SHUTDOWN_INIT_PASS");
         }
+        ros2Unity = gameObject.AddComponent<ROS2UnityComponent>();
     }
 
     private void Update()
@@ -92,29 +93,26 @@ public sealed class R2FUHostPlayerProbe : MonoBehaviour
         }
     }
 
+    // Init, Shutdown, Init, Shutdown in one process. Each shutdown must report Succeeded: a context that is still
+    // referenced elsewhere is not shut down and keeps reporting AlreadyReleased.
     private static bool RunSameProcessLifecycleProbe()
     {
-        var first = new ROS2UnityCore();
-        if (!first.Ok())
-        {
-            first.DestroyNow();
-            return false;
-        }
-        first.DestroyNow();
+        return InitAndShutdown("first") && InitAndShutdown("second");
+    }
+
+    private static bool InitAndShutdown(string label)
+    {
+        var core = new ROS2UnityCore();
+        bool ok = core.Ok();
+        core.DestroyNow();
         float deadline = Time.realtimeSinceStartup + 5.0f;
         while (ROS2UnityCore.LastContextShutdownResult == NativeReleaseResult.RetryableFailure
                && Time.realtimeSinceStartup < deadline)
         {
             System.Threading.Thread.Sleep(10);
         }
-        var second = new ROS2UnityCore();
-        try
-        {
-            return second.Ok();
-        }
-        finally
-        {
-            second.DestroyNow();
-        }
+        NativeReleaseResult shutdown = ROS2UnityCore.LastContextShutdownResult;
+        Debug.Log("R2FU_HOST_PROBE_LIFECYCLE " + label + " init=" + ok + " shutdown=" + shutdown);
+        return ok && shutdown == NativeReleaseResult.Succeeded;
     }
 }

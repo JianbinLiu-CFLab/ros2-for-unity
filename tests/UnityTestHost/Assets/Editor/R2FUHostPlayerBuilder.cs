@@ -56,8 +56,8 @@ public static class R2FUHostPlayerBuilder
         {
             PlayerSettings.SetScriptingBackend(NamedBuildTarget.Standalone, backend);
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            // No ROS2UnityComponent in the scene: it would hold the context and hide the probe's shutdown.
             var probe = new GameObject("R2FU Host Player Probe");
-            probe.AddComponent<ROS2UnityComponent>();
             probe.AddComponent<R2FUHostPlayerProbe>();
             if (!EditorSceneManager.SaveScene(scene, scenePath))
             {
