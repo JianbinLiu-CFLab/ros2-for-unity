@@ -18,6 +18,8 @@ From the `docker/` directory:
 
 The final command emits `R2FU_DOCKER_CI_SMOKE_PASS distro=<distro> platform=linux ...` when the Linux build, tests, and smoke checks pass for that distro.
 
+The image build context uses an allowlist in `docker/.dockerignore`. A new file that the `Dockerfile` copies must be added there as `!<file>`, or `COPY` fails with "not found".
+
 ## Build docker image
 
 1. Optionally source ROS2:
@@ -99,7 +101,8 @@ The ROS CLI smoke timeout defaults to `R2FU_DOCKER_ROS_CLI_TIMEOUT=30s`, which i
 |---|---|---|---|---|
 | `R2FU_DOCKER_CI_SMOKE_PASS distro=<distro> platform=linux ...` | Linux container | Humble, Jazzy, Lyrical (one CI job each) | Standalone build, ros2cs tests, managed DLL loadability, ROS-independent `ldd` closure (plugin directory plus base system), and ROS CLI context | Loading on a minimal system without the base-system packages the smoke lists, Windows artifact closure, Unity Editor import, Unity Mono/IL2CPP Player smoke |
 | Windows artifact rebuild scripts | Windows native | Humble, Jazzy, Lyrical (run per distro) | Windows package build/test/asset sanity when run separately | Linux Docker closure or Unity runtime behavior |
-| Unity Load/Runtime/Player evidence | Windows Unity environment | Jazzy unless stated otherwise | Unity-side import and runtime behavior for the tested artifact | Docker/Linux readiness |
+| Unity test host and Player evidence | Windows Unity environment | Humble, Jazzy, Lyrical | Unity Editor tests and Windows Mono/IL2CPP Player runtime behavior for the tested artifact | Docker/Linux readiness |
+| Linux Player smoke | Windows Unity Editor, Player run in WSL2 | Jazzy | Linux Player build from the Windows Editor and runtime without ROS sourced (see `README-UBUNTU.md`) | Humble/Lyrical Linux Players, minimal systems without the base-system packages |
 
 ## Adding custom messages
 

@@ -2,89 +2,144 @@
 Modifications Copyright (c) 2026 Jianbin Liu.
 Modifications by Jianbin Liu:
 - Reframed Ubuntu instructions as legacy guidance for the current Jazzy maintenance line and pointed ros2cs prerequisites to the maintained fork.
+- Replaced the legacy status with the Humble/Jazzy/Lyrical Docker CI and WSL2 evidence, and documented
+  Linux Player builds from the Windows Editor, headless Players, and the native closure check.
 -->
 
-# ROS2 For Unity - Ubuntu 20.04, 22.04, and 24.04
+# ROS2 For Unity - Ubuntu (Humble 22.04, Jazzy 24.04, Lyrical 26.04)
 
-This readme contains information specific to Ubuntu 20.04/22.04/24.04. For general information, please see [README.md](README.md)
+This readme contains information specific to Ubuntu. For general information, please see [README.md](README.md)
 
-> Current status: these Ubuntu instructions are retained as legacy guidance. This Jazzy maintenance line has not recently revalidated Ubuntu 20.04/22.04/24.04. Treat the commands below as a starting point until a fresh Ubuntu build/test record is added.
->
-> The current Build GREEN / Unity Load GREEN evidence is Windows-native only. Do not infer Ubuntu support from the Windows Jazzy artifact or Unity Load smoke result.
+## Current verification status
+
+| Evidence | Humble | Jazzy | Lyrical |
+|---|---|---|---|
+| Docker CI (`ros:<distro>-ros-base`): standalone build, `ros2cs` tests, managed DLL loadability, ROS-independent native closure | verified | verified | verified |
+| Local WSL2 (Ubuntu 24.04) standalone ZIP build, `ros2cs` tests, native closure without ROS sourced | no local base | verified | no local base |
+| Linux Unity Player (built from the Windows Editor, run in WSL2 without ROS sourced) | not run | verified (Mono and IL2CPP, Unity 6000.3.14f1)¹ | not run |
+
+¹ Jazzy Linux ZIP from Plan30 B6 (R2FU `ae3026d`) with the `PostInstall.cs` fix from [#45](https://github.com/JianbinLiu-CFLab/ros2-for-unity/pull/45), which copies the
+Linux metadata into Linux Players built from a Windows Editor. Without that fix the Player starts without
+`metadata_ros2cs.xml`.
+
+The Docker CI jobs and their pass tokens are described in [docker/README.md](docker/README.md). Native
+Ubuntu installs outside those containers are not verified.
 
 ## Building
 
-We assume that working directory is `~/ros2-for-unity` and we are using a sourced ROS 2 installation. Older examples mention Galactic/Foxy; the current active maintenance target is Jazzy.
+We assume that the working directory is `~/ros2-for-unity` and that a ROS 2 installation is sourced.
 
 ### Prerequisites
 
-Start with installation of dependencies. Make sure to complete each step of this fork's `ros2cs` [Prerequisites section](https://github.com/JianbinLiu-CFLab/ros2cs/blob/main/README-UBUNTU.md#prerequisites). RobotecAI upstream documentation is useful historical reference, but this fork's Jazzy toolchain may differ.
+Complete the prerequisites of this fork's `ros2cs`
+([README-UBUNTU.md](https://github.com/JianbinLiu-CFLab/ros2cs/blob/main/README-UBUNTU.md#prerequisites)):
+.NET 10 SDK, `vcstool`, `patchelf`, and the RMW packages to ship (`rmw_fastrtps_cpp`,
+`rmw_cyclonedds_cpp`, and on Lyrical `rmw_zenoh_cpp`).
 
 ### Steps
 
 * Clone this project.
     ```bash
-    git clone git@github.com:JianbinLiu-CFLab/ros2-for-unity.git ~/ros2-for-unity
+    git clone https://github.com/JianbinLiu-CFLab/ros2-for-unity.git ~/ros2-for-unity
     ```
-* You need to source your ROS2 installation before you proceed, for each new open terminal. It is convenient to include this command in your `~/.profile` file.
+* Source your ROS 2 installation in each new terminal. `setup.bash` sets `ROS_DISTRO`.
     ```bash
-    # jazzy
-    . /opt/ros/jazzy/setup.bash
+    source /opt/ros/jazzy/setup.bash   # or /opt/ros/humble, /opt/ros/lyrical
     ```
-* Enter `Ros2ForUnity` working directory.
+* Set up your custom messages in `ros2_for_unity_custom_messages.repos`.
+* Import the pinned `ros2cs` and the message repositories.
     ```bash
     cd ~/ros2-for-unity
-    ```
-* Set up you custom messages in `ros2_for_unity_custom_messages.repos`
-* Import necessary and custom messages repositories.
-    ```bash
     ./pull_repositories.sh
     ```
-    > *NOTE* `pull_repositories.sh` script doesn't update already existing repositories, you have to remove `src/ros2cs` folder to re-import new versions.
-* Build `Ros2ForUnty`. You can build it in standalone or overlay mode.
+    > *NOTE* `pull_repositories.sh` doesn't update existing repositories; remove `src/ros2cs` to re-import a new pin.
+* Build the asset in standalone or overlay mode. `--with-tests` builds `ros2cs_tests` for the next step.
     ```bash
-    # standalone mode
-    ./build.sh --standalone
-    
-    # overlay mode
-    ./build.sh
+    ./build.sh --standalone --with-tests --strict-pin   # standalone mode
+    ./build.sh --with-tests --strict-pin                # overlay mode
     ```
-    * You can add `--clean-install` to remove the R2FU install tree plus the ros2cs build, log, and install roots before deploying.
-    * `build.sh` warns when the local `src/ros2cs` checkout does not match `ros2cs.repos`; pass `--strict-pin` to make the mismatch fail the build.
-    * Linux standalone deployment validates required managed and native closure files after copy, including `ros2cs_common.dll`, `ros2cs_core.dll`, `librcl.so*`, `libclass_loader.so*`, `libfastdds.so*`, `librmw_implementation.so*`, `librcl_logging_implementation.so*`, `librosidl_buffer_backend_registry.so*`, and the required ament index entries.
-* Unity Asset is ready to import into your Unity project. You can find it in `install/asset/` directory.
-* (optionally) To create `.unitypackage` in `install/unity_package`
+    * `--clean-install` removes the R2FU install tree plus the ros2cs build, log and install roots first.
+    * `build.sh` warns when `src/ros2cs` does not match `ros2cs.repos`; `--strict-pin` makes it fail.
+    * The standalone deployment validates required managed and native files after copy, including
+      `ros2cs_common.dll`, `ros2cs_core.dll`, `librcl.so*`, `libclass_loader.so*`,
+      `librmw_implementation.so*`, the Fast DDS libraries and the required ament index entries.
+* Run the `ros2cs` tests against the tree `build.sh` produced (`src/ros2cs/build` and `src/ros2cs/install`).
+  The subshell keeps the working directory at the R2FU root for the next steps.
+    ```bash
+    (cd src/ros2cs && ./test.sh --build-base build --install-base install)
+    ```
+    `test.sh` checks that the tree was built for the current `ROS_DISTRO`, clears old results and fails
+    when no test ran.
+* The Unity asset is in `install/asset/Ros2ForUnity`.
+* (optional) Create a `.unitypackage` in `install/unity_package`:
     ```bash
     ./create_unity_package.sh -u <your-path-to-unity-editor-executable>
     ```
-    > *NOTE* Unity license is required. The script removes stale package output before export, verifies that Unity produced a non-empty package, and writes a matching `.sha256.txt` next to the `.unitypackage`. By default the package filename includes the current ROS distro and `linux_x86_64`, for example `Ros2ForUnity_jazzy_linux_x86_64.unitypackage`.
+    > *NOTE* A Unity license is required. The script writes a matching `.sha256.txt` next to the package.
 
-## OS-Specific usage remarks
+### Checking the native closure
 
-You can run Unity Editor or App executable from GUI (clicking) or from terminal as long as ROS2 is sourced in your environment.
-The best way to ensure that system-wide is to add `source /opt/ros/jazzy/setup.bash` to your `~/.profile` file.
-Note that you need to re-log for changes in `~/.profile` to take place.
-Running Unity Editor through Unity Hub is also supported.
+`ldd` in a ROS-sourced shell resolves anything the asset lacks from `/opt/ros`, so it cannot prove
+the standalone asset is complete. Check it with only the plugin directory on the library path:
 
-## Build troubleshooting
+```bash
+docker/check_native_closure.sh install/asset/Ros2ForUnity/Plugins/Linux/x86_64 "$PWD" /tmp/closure.log
+```
 
-These Ubuntu instructions are retained as legacy guidance for the current Jazzy maintenance line.
+The script exits `1` if a dependency is unresolved or resolves into `/opt` or the workspace, and `2`
+if nothing could be inspected. It prints the base-system libraries the asset still needs from the
+target machine. On Jazzy these include `libssl`, `libcrypto`, `liborocos-kdl`, `libtinyxml2`,
+`libfmt`, `liblttng-ust`, `libnuma` and `libpython3.12`; a machine without ROS 2 needs the matching
+Ubuntu packages.
 
-* If `pull_repositories.sh` exits non-zero, fix the reported network, authentication, or existing `src/ros2cs` checkout problem before building. The script does not update an existing checkout in place; remove or move `src/ros2cs` when you intentionally want to re-import the pinned repositories.
+## Linux Players
 
-* If `build.sh` exits non-zero, do not package or copy the existing `install/asset` output as a fresh artifact. Re-run the failed command after fixing the reported error, or use `--clean-install` to remove stale staged asset files and ros2cs build/install outputs before rebuilding.
+### Building a Linux Player from the Windows Editor
 
-* If package creation produces no `.unitypackage`, treat the artifact as missing and re-run package creation only after confirming `install/asset/Ros2ForUnity` came from a successful build.
+* Install the Linux Build Support module for the Editor (Unity Hub > Installs > Add modules).
+* Import the **Linux** asset (`Plugins/Linux/x86_64`). The Windows asset has no Linux plugins, and the
+  build fails in `PostInstall` with "Missing source: .../Plugins/Linux/x86_64/metadata_ros2cs.xml".
+* Mono needs nothing else. IL2CPP also needs a cross toolchain and a Linux sysroot from the Unity
+  registry. For Unity 6000.3 add to `Packages/manifest.json`:
+    ```json
+    "com.unity.toolchain.win-x86_64-linux": "1.1.1",
+    "com.unity.sdk.linux-x86_64": "1.1.1"
+    ```
+  Without them the build fails with "Unable to find an Linux Sysroot". The Editor registers the
+  toolchain only at startup: let it import the packages once, then start the build with
+  `-buildTarget Linux64` (or switch the platform to Linux and restart the Editor). Other Editor
+  versions need their matching package versions.
+
+`PostInstall` copies `metadata_ros2cs.xml` and the versioned `*.so.N` libraries into
+`<Player>_Data/Plugins`, and `metadata_ros2_for_unity.xml` into `<Player>_Data`. A Player without
+them fails at startup with `FileNotFoundException: .../Plugins/metadata_ros2cs.xml`.
+
+### Running a Player headless
+
+Unity 6 Linux Players crash at startup (`SIGSEGV`, "Selected window backend: (null)") when there is
+no display, even with `-batchmode -nographics`. On a server, in a container, or under `env -i`, set
+an SDL video driver:
+
+```bash
+SDL_VIDEODRIVER=dummy ./MyPlayer.x86_64 -batchmode -nographics -logFile player.log
+```
+
+A standalone Player does not need ROS 2 sourced. To prove that, run it under `env -i` with only
+`HOME`, `PATH`, `ROS_DOMAIN_ID` and `SDL_VIDEODRIVER`.
 
 ## Usage troubleshooting
 
 **No ROS environment sourced. You need to source your ROS2 (..)**
 
-* If you see `"No ROS environment sourced. You need to source your ROS2 (..)"` message in Unity3D Editor, it means your environment was not sourced properly. This could happen if you run Unity but it redirects to Hub and ignores your console environment variables (this behavior can depend on Unity3D version). In such case, run project directly with `-projectPath` or add ros2 sourcing to your `~/.profile` file (you need to re-log for it to take effect).
-
-* Keep in mind that `UnityHub` stays in the background after its first launch and Unity Editor launch without `-projectPath` will redirect to it and the Hub will start Unity Editor. Since environment variables for the process are set on launch and inherited by child processes, your sourced ros2 environment in the console launching the Editor this way won't be applied. To make sure it applies (and to change between different ros2 distributions), make sure to terminate existing UnityHub process and run it with the correct ros2 distribution sourced.
+* This message comes from an overlay-mode asset. The Editor was started without the ROS 2
+  environment, for example through Unity Hub, which keeps running in the background and ignores the
+  environment of the terminal that launched the Editor. Run the Editor directly with `-projectPath`
+  from a sourced terminal, or source ROS 2 in `~/.profile` and log in again. To switch ROS 2
+  distributions, stop the running Unity Hub process first.
 
 **There are no errors but I can't see topics published by Ros2ForUnity**
 
-* Make sure your dds config is correct.
-* Sometimes ROS2 daemon brakes up when changing network interfaces or ROS2 version. Try to stop it forcefully (`pkill -9 _ros2_daemon`) and restart (`ros2 daemon start`).
+* Make sure `ROS_DOMAIN_ID` and the RMW implementation match on both sides, and that your DDS
+  configuration is correct.
+* The ROS 2 daemon can break after network or distribution changes. Stop it (`pkill -9 _ros2_daemon`)
+  and start it again (`ros2 daemon start`).

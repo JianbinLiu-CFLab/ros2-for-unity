@@ -5,6 +5,7 @@ Modifications by Jianbin Liu:
 - Documented the JianbinLiu-CFLab Jazzy maintenance line, validation evidence, release artifacts, and ros2cs fork pin boundary.
 - Documented the supported ROS 2 Lyrical Windows runtime and artifact line.
 - Documented the ROS 2 Humble Windows standalone artifact line and its validation boundary.
+- Replaced the verification status with the Plan30 Windows/Linux evidence and updated the ros2cs pin and platform matrix.
 -->
 
 Ros2 For Unity
@@ -34,7 +35,7 @@ This fork consumes the maintained ros2cs fork through `ros2cs.repos`:
 
 ```text
 https://github.com/JianbinLiu-CFLab/ros2cs.git
-version: d74d158228abff41b60f4c66669a0d066355681f
+version: 9b96d1acfdcc3ff3eedfc75949bcd638fee15844
 ```
 
 The `main` branch remains the active integration line, while public build inputs are pinned to verified commit hashes for reproducibility. Pin history and purpose are tracked in `ros2cs.repos`.
@@ -43,22 +44,33 @@ The upstream RobotecAI repositories remain the original source and licensing his
 
 ## Current verification status
 
-Current local artifact evidence covers Windows standalone packages for ROS 2 Humble, Jazzy, and Lyrical. The deepest recorded Unity-facing validation remains the Jazzy/Lyrical Windows path.
+The evidence below was recorded for R2FU `ae3026d` with ros2cs `d1cdc39` (Plan30 B6), unless a line says otherwise. It is a development baseline: it does not describe the published `v0.9.0` artifacts, whose release validation did not include Unity Editor or Player runs. The 1.0 release artifacts need a fresh run of these checks on their tagged commits.
 
-Verified on the current maintenance line:
+Windows 10 LTSC, `rmw_fastrtps_cpp`, Unity 6000.3.14f1:
 
-- Build GREEN: Windows-native Humble, Jazzy, and Lyrical standalone asset builds through `build.ps1`, using the canonical `ros2cs` workspace and documented short-path Windows layout.
-- 2026-11-29 Plan27 rebuild: Humble, Jazzy, and Lyrical were rebuilt from R2FU `9961ce9956b17d1265deef2ff41b95c275f9972d` with ros2cs `d74d158228abff41b60f4c66669a0d066355681f`. Each full validation ladder passed, including managed/native closure, native plugin compile surface, asset sanity, and `ros2cs_tests` with 6 tests and no failures. The build used a sanitized PATH that excluded the ambient Poppler directory so distro OpenSSL assets were selected deterministically.
+| Check | Humble | Jazzy | Lyrical |
+|---|---|---|---|
+| Standalone build, validation ladder, asset sanity, native plugin inventory, `ros2cs_tests` (6 tests) | verified | verified | verified |
+| Unity test host (`tests/UnityTestHost`): EditMode 5/5, PlayMode 10/10 | verified | verified | verified |
+| Domain reload with a live context (F-12), checked by a cross-process graph observer | verified | verified | verified |
+| Host Players: Mono 20 runs, IL2CPP 10 runs (same-process Init/Shutdown/Init, internal pub/sub, UTF-8 round-trip) | verified | verified | verified |
+| Release Player smoke with external `ros2 topic echo`, Mono and IL2CPP (built with Unity 6000.0.74f1) | verified | verified | verified |
+
+Linux:
+
+- Docker CI on Humble, Jazzy and Lyrical (`ros:<distro>-ros-base`): standalone build, `ros2cs` tests, managed DLL loadability, and a native closure check without the ROS underlay. See [docker/README.md](docker/README.md).
+- Local WSL2 (Ubuntu 24.04) Jazzy standalone ZIP and Linux Player status: see [README-UBUNTU.md](README-UBUNTU.md#current-verification-status).
+
 - Latest source release: [`v0.9.0`](https://github.com/JianbinLiu-CFLab/ros2-for-unity/releases/tag/v0.9.0).
 - Latest packaged Windows artifact: [`v0.9.0`](https://github.com/JianbinLiu-CFLab/ros2-for-unity/releases/tag/v0.9.0).
 - Current `v0.9.0` artifacts: `Ros2ForUnity_humble_standalone_windows_x86_64.zip`, `Ros2ForUnity_jazzy_standalone_windows_x86_64.zip`, and `Ros2ForUnity_lyrical_standalone_windows_x86_64.zip`. The release publishes matching `.sha256.txt` and `.manifest.json` files next to each zip. Optional `.unitypackage` outputs are created by `create_unity_package.*` and include their own adjacent `.sha256.txt`; they are not covered by the zip manifests.
-- Managed/native regression signal: `ros2cs_tests` passes as part of the Windows full-validation ladders for Humble, Jazzy, and Lyrical.
 
 Not yet claimed:
 
-- Broad Unity Load GREEN across every supported Unity/Windows combination: the prior Unity Load route is known, but refreshed artifacts should be re-imported and rechecked before expanding that claim beyond recorded validation paths.
-- Broad Runtime Smoke GREEN: runtime pub/sub, service/client, graph discovery, sensor scene behavior, and repeated Play/Stop should be treated as validated only for the recorded Jazzy/Lyrical Windows artifact paths until more scenarios are run.
-- Product GREEN: Player export, release signing, deterministic artifact packaging, and broader scenario validation are still later gates.
+- Windows 11, and Unity versions other than 6000.3.14f1 for the host tests.
+- Linux Players outside the recorded WSL2 run, and Linux release artifacts for Humble and Lyrical.
+- RMW implementations other than `rmw_fastrtps_cpp` in Unity runtime checks (Lyrical Zenoh ships as an additive runtime).
+- Release signing.
 
 Test coverage note: current R2FU validation intentionally uses `ros2cs_tests` as the managed/native binding regression signal. Full upstream ROS interface package test sweeps are not claimed here.
 
@@ -67,21 +79,19 @@ Core `ros2cs` assemblies and generated message assemblies stay on `netstandard2.
 ## Platforms
 
 Maintained/validated OS status:
-- Windows 10 LTSC + ROS 2 Jazzy: current active maintenance target.
-- Windows 10 LTSC + ROS 2 Lyrical: supported runtime/artifact target.
-- Windows 11 + ROS 2 Jazzy: expected to work through the same Windows toolchain, but should be verified separately before release claims.
-- Ubuntu 20.04/22.04/24.04: legacy instructions are retained, but this Jazzy maintenance line has not recently revalidated Ubuntu.
-
+- Windows 10 LTSC + ROS 2 Humble, Jazzy, Lyrical: build, artifacts, Unity Editor tests and Players.
+- Windows 11: expected to work through the same toolchain; not verified.
+- Ubuntu 22.04 (Humble), 24.04 (Jazzy), 26.04 (Lyrical): Docker CI build, tests and native closure; see [README-UBUNTU.md](README-UBUNTU.md).
 
 ROS 2 distribution status:
-- Jazzy: current default maintenance target.
-- Lyrical: supported Windows runtime/artifact target.
-- Humble: supported Windows standalone artifact target; broad Unity Load and Runtime Smoke are not yet revalidated for this line.
+- Humble, Jazzy, Lyrical: maintained. Jazzy is the default.
+- Lyrical uses the ros2cs direct spin fallback by default and ships Zenoh as an additive runtime; FastDDS stays the default RMW.
 - Foxy/Galactic/Rolling: historical or experimental; do not treat as validated for this fork without a fresh build/test record.
 
 Supported Unity3d:
-- 2020+
-- 6000+
+- 6000.3.14f1: tested (test host, Mono and IL2CPP Players).
+- 6000.0.74f1: release Player smoke, Mono and IL2CPP.
+- 2020+ and other 6000.x versions: expected to work; not tested on this line.
 
 Older versions of Unity3d may work, but the editor executable most probably won't be detected properly by deployment script. This would require user confirmation for using unsupported version.
 
