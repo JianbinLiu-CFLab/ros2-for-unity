@@ -62,6 +62,88 @@ public class LifecycleTests
         Assert.That(ROS2UnityCore.LastContextShutdownResult, Is.EqualTo(NativeReleaseResult.Succeeded));
     }
 
+    [Test]
+    public void CoreInitRegistersRuntimePluginDirectory()
+    {
+        var core = new ROS2UnityCore();
+        try
+        {
+            Assert.That(core.Ok(), Is.True);
+            Assert.That(IndexOfDirectory(RuntimePluginDirectory()), Is.GreaterThanOrEqualTo(0));
+        }
+        finally
+        {
+            core.DestroyNow();
+        }
+        WaitForShutdownResult();
+    }
+
+    [Test]
+    public void CustomPackageRegistersAfterRuntimePluginDirectory()
+    {
+        string packageRoot = CreateCustomPackage("r2fu_custom_msgs__rosidl_typesupport_c.dll");
+        try
+        {
+            Assert.That(Ros2ForUnityNativePluginBootstrap.RegisterEditorPackagePluginDirectory(packageRoot), Is.True);
+            int runtime = IndexOfDirectory(RuntimePluginDirectory());
+            Assert.That(runtime, Is.GreaterThanOrEqualTo(0));
+            Assert.That(IndexOfDirectory(CustomPluginDirectory(packageRoot)), Is.GreaterThan(runtime));
+        }
+        finally
+        {
+            System.IO.Directory.Delete(packageRoot, true);
+        }
+    }
+
+    [Test]
+    public void CustomPackageShippingRuntimeDllNamesIsRejected()
+    {
+        string packageRoot = CreateCustomPackage(
+            "r2fu_custom_msgs__rosidl_typesupport_c.dll", "Std_Msgs__rosidl_typesupport_c.dll", "RCL.dll");
+        try
+        {
+            var error = Assert.Throws<System.ArgumentException>(
+                () => Ros2ForUnityNativePluginBootstrap.RegisterEditorPackagePluginDirectory(packageRoot));
+            StringAssert.Contains(": RCL.dll, Std_Msgs__rosidl_typesupport_c.dll", error.Message);
+            Assert.That(IndexOfDirectory(CustomPluginDirectory(packageRoot)), Is.EqualTo(-1));
+        }
+        finally
+        {
+            System.IO.Directory.Delete(packageRoot, true);
+        }
+    }
+
+    private static string RuntimePluginDirectory()
+    {
+        return System.IO.Path.GetFullPath(System.IO.Path.Combine(
+            UnityEngine.Application.dataPath, "Ros2ForUnity", "Plugins", "Windows", "x86_64"));
+    }
+
+    private static string CustomPluginDirectory(string packageRoot)
+    {
+        return System.IO.Path.Combine(packageRoot, "Runtime", "Ros2ForUnity", "Plugins", "Windows", "x86_64");
+    }
+
+    private static string CreateCustomPackage(params string[] dllNames)
+    {
+        string packageRoot = System.IO.Path.Combine(
+            System.IO.Path.GetTempPath(), "r2fu_custom_package_" + System.Guid.NewGuid().ToString("N"));
+        string pluginDirectory = CustomPluginDirectory(packageRoot);
+        System.IO.Directory.CreateDirectory(pluginDirectory);
+        foreach (string name in dllNames)
+        {
+            System.IO.File.WriteAllBytes(System.IO.Path.Combine(pluginDirectory, name), new byte[0]);
+        }
+        return packageRoot;
+    }
+
+    private static int IndexOfDirectory(string directory)
+    {
+        return System.Array.FindIndex(
+            GlobalVariables.GetRegisteredNativeLibraryDirectories(),
+            registered => string.Equals(registered, directory, System.StringComparison.OrdinalIgnoreCase));
+    }
+
     [UnityTest]
     public IEnumerator DomainReloadWithLiveContextAllowsNewInit()
     {
