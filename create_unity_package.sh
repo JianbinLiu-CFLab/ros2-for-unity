@@ -230,6 +230,8 @@ else
   rm -rf "$TMP_PROJECT_PATH/Assets/$PACKAGE_NAME"
   cp -r "$INPUT_ASSET" "$TMP_PROJECT_PATH/Assets/$PACKAGE_NAME"
 fi
+# The licence, the notice and the third-party notices go into every package
+cp "$SCRIPTPATH/LICENSE.AL2" "$SCRIPTPATH/NOTICE" "$SCRIPTPATH/THIRD_PARTY_NOTICES.md" "$TMP_PROJECT_PATH/Assets/$PACKAGE_NAME/" || exit 1
 
 # Creating asset
 echo "Saving unitypackage '$OUTPUT_PACKAGE_PATH'..."

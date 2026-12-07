@@ -186,6 +186,8 @@ if(Test-Path -LiteralPath "$tmp_project_path") {
 # Copy asset
 Write-Host "Copying asset '$input_asset' to export..."
 Mirror-Directory -Source "$input_asset" -Destination (Join-Path -Path $assetsPath -ChildPath $package_name)
+# The licence, the notice and the third-party notices go into every package
+Copy-Item -Path "$scriptPath\LICENSE.AL2", "$scriptPath\NOTICE", "$scriptPath\THIRD_PARTY_NOTICES.md" -Destination (Join-Path -Path $assetsPath -ChildPath $package_name) -ErrorAction Stop
 
 # Creating asset
 Write-Host "Saving unitypackage '$outputPackagePath'..."
