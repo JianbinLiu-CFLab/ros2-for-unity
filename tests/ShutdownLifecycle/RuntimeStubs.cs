@@ -152,6 +152,7 @@ namespace ROS2
     internal static class Ros2ForUnityNativePluginBootstrap
     {
         internal static int ResetCalls;
+        internal static void RegisterRuntimePluginDirectory() { }
         internal static void SealNativeLibraryRegistration() { }
         internal static void ResetNativeLibraryRegistration() => ResetCalls++;
     }
