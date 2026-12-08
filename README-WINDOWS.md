@@ -5,86 +5,23 @@ Modifications by Jianbin Liu:
 - Documented the supported ROS 2 Lyrical Windows runtime and artifact line.
 - Documented the ROS 2 Humble Windows standalone artifact line and its validation boundary.
 - Documented the Unity test host, the Plan30 Windows evidence, and Linux Player builds from the Windows Editor.
+- Documented native plugin directory registration, custom package rules and the measured path limits; moved the evidence to README.md and removed the local Unity Load smoke project.
 -->
 
 # ROS2 For Unity - Windows 10/11
 
 This readme contains information specific to Windows. For general information, please see [README.md](README.md).
 
-The `v1.0.0-rc.1` release artifacts cover ROS 2 Humble, Jazzy, and Lyrical Windows standalone packages. The Plan30 B6 development baseline adds Unity Editor tests and Mono/IL2CPP Players on Windows 10 LTSC with Unity 6000.3.14f1; see "Validated gates" below. Windows 11 should be verified separately before making release claims.
-
-## Current Windows validation snapshot
-
-The current Humble artifact validation snapshot is:
-
-```text
-ROS 2:     Humble
-RMW:       rmw_fastrtps_cpp
-R2FU:      v1.0.0-rc.1
-ros2cs:    v1.0.0-rc.1
-Artifact:  Ros2ForUnity_humble_standalone_windows_x86_64.zip
-Release:   v1.0.0-rc.1
-SHA256:    see the release .sha256.txt asset
-Scope:     build/package closure; Unity Load and Runtime Smoke not yet revalidated
-```
-
-The current local Jazzy validation snapshot is:
-
-```text
-OS:        Windows 10 LTSC
-ROS 2:     Jazzy
-RMW:       rmw_fastrtps_cpp
-R2FU:      v1.0.0-rc.1
-ros2cs:    v1.0.0-rc.1
-Artifact:  Ros2ForUnity_jazzy_standalone_windows_x86_64.zip
-Release:   v1.0.0-rc.1
-SHA256:    see the release .sha256.txt asset
-Scope:     build/package closure; Unity Load and Runtime Smoke not yet revalidated
-```
-
-The current local Lyrical validation snapshot is:
-
-```text
-OS:        Windows 10 LTSC
-ROS 2:     Lyrical
-RMW:       rmw_fastrtps_cpp
-R2FU:      v1.0.0-rc.1
-ros2cs:    v1.0.0-rc.1
-Artifact:  Ros2ForUnity_lyrical_standalone_windows_x86_64.zip
-Release:   v1.0.0-rc.1
-SHA256:    see the release .sha256.txt asset
-Scope:     build/package closure; Unity Load and Runtime Smoke not yet revalidated
-```
-
-Current source release after the latest cleanup fixes:
-
-```text
-R2FU:      v1.0.0-rc.1
-ros2cs:    v1.0.0-rc.1
-Release:   v1.0.0-rc.1
-Artifact:  Humble, Jazzy, and Lyrical zips uploaded with matching .sha256.txt and .manifest.json release assets
-```
-
-Validated gates (Plan30 B6, R2FU `ae3026d`, ros2cs `d1cdc39`):
-
-These results come from development builds of those commits, not from the release ZIPs above. Release artifacts need a fresh run on their tagged commits.
-
-- Windows-native standalone build through `build.ps1`, validation ladder, asset sanity and native plugin inventory for Humble, Jazzy, and Lyrical; `ros2cs_tests` 6 tests, no failures.
-- Unity test host EditMode 5/5 and PlayMode 10/10 on each distribution.
-- Domain reload with a live context (F-12) on each distribution.
-- Host Players on each distribution: Mono 20 runs and IL2CPP 10 runs with same-process Init/Shutdown/Init, internal pub/sub and UTF-8 round-trip markers.
-- Release Player smoke with external `ros2 topic echo`, Mono and IL2CPP, on each distribution (Unity 6000.0.74f1).
-
-Not yet validated by this snapshot:
-
-- Windows 11.
-- Unity versions other than those listed.
-- RMW implementations other than `rmw_fastrtps_cpp` in Unity runtime checks.
-- Graph discovery stability across every RMW and wait-set mode.
+The Windows standalone packages cover ROS 2 Humble, Jazzy and Lyrical on Windows 10 LTSC. The current
+validation evidence and its scope are listed under
+[Current verification status](README.md#current-verification-status). Windows 11 should be verified
+separately before making release claims. Latest packaged Windows release:
+[`v1.0.0-rc.1`](https://github.com/JianbinLiu-CFLab/ros2-for-unity/releases/tag/v1.0.0-rc.1).
 
 ## Current toolchain policy
 
 - Use ROS 2 Humble, Jazzy, or Lyrical through the maintained environment wrappers when running ROS/colcon commands in this workspace.
+- Release builds use Visual Studio 2022 (MSVC 19.44) and ship its VC++ runtime (14.44.35211). The release workspace pins the Visual Studio version and records it in each ZIP manifest; Visual Studio 2026 is not validated as a release toolchain.
 - Use Ninja as the Windows generator for Jazzy builds. This is the preferred ROS 2 Windows build shape and avoids unsupported Visual Studio generator detection with newer Visual Studio shells.
 - If Visual Studio 2026 / `VSCMD_VER=18.*` is present, do not rely on colcon auto-detecting a Visual Studio generator. Pass `-G Ninja` or set the generator through the wrapper/build orchestrator.
 - If CMake finds the wrong Python, pass `"-DPython3_EXECUTABLE:FILEPATH=<jazzy-pixi-python>"` as one quoted `-D` argument.
@@ -158,40 +95,52 @@ It is necessary to complete the `ros2cs` Windows prerequisites for the same bran
 
 The test XML and the exit code are the evidence. The tests need the Unity Package Manager, so `-noUpm` is not used here.
 
+## Native plugin directories and long paths
+
+On Windows, ROS2 For Unity registers its runtime plugin directory (`Plugins/Windows/x86_64`) with
+ros2cs before `Ros2cs.Init`, in the Editor and in Players. ros2cs then loads each native library from a
+registered directory by its exact extended-length path, so the plugin directory may be longer than
+`MAX_PATH`. See the ros2cs
+[native library loading](https://github.com/JianbinLiu-CFLab/ros2cs/blob/main/README-WINDOWS.md#native-library-loading)
+section for the lookup order and the `NativeLibraryLoadError` diagnostics.
+
+A Unity Package Manager package that ships custom message typesupport registers its Windows plugin
+directory in the Editor, before ROS 2 starts:
+
+```csharp
+// packageRoot contains Runtime/Ros2ForUnity/Plugins/Windows/x86_64
+Ros2ForUnityNativePluginBootstrap.RegisterEditorPackagePluginDirectory(packageRoot);
+```
+
+- The runtime plugin directory is always registered first, then the package directory.
+- Registration after ROS 2 native initialization has started throws `InvalidOperationException`.
+- A package that ships a DLL whose name also exists in the runtime plugin directory (for example
+  `rcl.dll` or `std_msgs__rosidl_typesupport_c.dll`, compared case-insensitively) is rejected with
+  `ArgumentException` before anything is registered. A package must not carry its own copy of runtime
+  libraries.
+- Players do not inspect Package Manager packages; their plugin layout comes from the Player build.
+
+Path limits measured on Windows 10 LTSC with `LongPathsEnabled=1`:
+
+| Directory | Limit | What fails beyond it |
+|---|---|---|
+| Custom package plugin directory | 300 characters verified | Dependencies that sit in a second, separate long directory fail with Win32 206; keep interdependent packages in one directory |
+| Runtime plugin directory (`Ros2ForUnity/Plugins/Windows/x86_64` in the project or Player) | 185 characters | At 190 Windows can no longer resolve imports from it (206), then rcutils and the RMW fail to load |
+
+At startup ROS2 For Unity logs one warning when the longest runtime DLL path reaches 251 characters,
+the length at which a bare-name load through `PATH` fails; with the current DLL names that happens from
+a runtime directory of about 150 characters. Move the project or Player to a shorter path when you see
+it.
+
+In the Editor, Unity's Mono cannot open files through `FileStream` (`File.ReadAllText`,
+`File.WriteAllBytes`, `XmlDocument.Load`) once the file path reaches 260 characters, even with
+`LongPathsEnabled`; `File.Copy`, `File.Exists` and the `Directory` APIs work beyond it. ROS2 For Unity
+reads its metadata files from the runtime plugin directory with `XmlDocument.Load`, which is one more
+reason to keep that directory within the limit above.
+
 ## Linux Players from the Windows Editor
 
 A Linux Player can be built from the Windows Editor with the Linux Build Support module and the **Linux** asset. IL2CPP also needs the Unity cross toolchain and Linux sysroot packages, and a headless Linux Player needs `SDL_VIDEODRIVER=dummy`. See [README-UBUNTU.md](README-UBUNTU.md#linux-players).
-
-## Unity Load smoke
-
-For the local maintenance workspace, the reusable Unity Load smoke project is:
-
-```text
-D:\ros2unity\R2FUUnityLoadSmoke
-```
-
-It is intentionally outside this git repository. It validates import/compile/native-load/`ROS2UnityCore` initialization only. It does not validate runtime pub/sub, graph discovery, sensors, Player export, or Product GREEN.
-
-Run it with a standalone-clean environment:
-
-```powershell
-$unity = 'C:\Program Files\Unity\Hub\Editor\6000.3.14f1\Editor\Unity.exe'
-$project = 'D:\ros2unity\R2FUUnityLoadSmoke'
-$log = 'D:\ros2unity\logs\r2fu-unity-load-smoke.log'
-$env:ROS_DISTRO = $null
-$env:ROS_VERSION = $null
-$env:ROS_PYTHON_VERSION = $null
-$env:AMENT_PREFIX_PATH = $null
-$env:COLCON_PREFIX_PATH = $null
-$env:RMW_IMPLEMENTATION = $null
-& $unity -projectPath $project -batchmode -nographics -quit -executeMethod R2FUUnityLoadSmoke.Run -logFile $log
-```
-
-Pass marker:
-
-```text
-R2FU_UNITY_LOAD_SMOKE_PASS
-```
 
 ## Build troubleshooting
 

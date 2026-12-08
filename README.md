@@ -6,6 +6,7 @@ Modifications by Jianbin Liu:
 - Documented the supported ROS 2 Lyrical Windows runtime and artifact line.
 - Documented the ROS 2 Humble Windows standalone artifact line and its validation boundary.
 - Replaced the verification status with the Plan30 Windows/Linux evidence and updated the ros2cs pin and platform matrix.
+- Added the native library loading evidence and the custom package long-path pointer.
 -->
 
 Ros2 For Unity
@@ -55,6 +56,16 @@ Windows 10 LTSC, `rmw_fastrtps_cpp`, Unity 6000.3.14f1:
 | Domain reload with a live context (F-12), checked by a cross-process graph observer | verified | verified | verified |
 | Host Players: Mono 20 runs, IL2CPP 10 runs (same-process Init/Shutdown/Init, internal pub/sub, UTF-8 round-trip) | verified | verified | verified |
 | Release Player smoke with external `ros2 topic echo`, Mono and IL2CPP (built with Unity 6000.0.74f1) | verified | verified | verified |
+
+Native library loading (ros2cs [#48](https://github.com/JianbinLiu-CFLab/ros2cs/pull/48), R2FU [#48](https://github.com/JianbinLiu-CFLab/ros2-for-unity/pull/48)) was recorded in December 2026 on ZIPs built from R2FU `849dabb` with ros2cs `6dcfc1a`, Windows 10 LTSC, Unity 6000.3.14f1:
+
+| Check | Humble | Jazzy | Lyrical |
+|---|---|---|---|
+| .NET process: custom message package in directories of 250, 251 and 300 characters (also non-ASCII with spaces), publishers, subscriptions and services against external `ros2` tools, two threads, Shutdown then Init, `NativeLibraryLoadError` stages for a missing dependency and a same-name DLL | verified | verified | verified, Fast DDS and Zenoh |
+| Runtime directory depth: the package loads from runtime directories up to 185 characters; from 190 the Windows loader fails to resolve imports | not measured | measured, Fast DDS | measured, Zenoh |
+| Unity test host (`tests/UnityTestHost`): EditMode 12/12, including a custom package in a long directory, and PlayMode 10/10 | verified | verified | verified |
+
+The Players and the F-12 domain reload in the table above have not been rerun with the new loader yet.
 
 Linux:
 
@@ -125,6 +136,8 @@ Please see OS-specific instructions:
 Custom messages can be included in the build by either:
 * listing them in `ros2_for_unity_custom_messages.repos` file, or
 * manually inserting them in `src/ros2cs` directory. If the folder doesn't exist, you must pull repositories first (see building steps for each OS).
+
+Custom message packages can also ship outside the asset, in their own Unity package. On Windows such a package registers its plugin directory before ROS 2 starts; see [Native plugin directories and long paths](README-WINDOWS.md#native-plugin-directories-and-long-paths) for the API, the naming rules and the measured path limits.
 
 ## Installation
 
