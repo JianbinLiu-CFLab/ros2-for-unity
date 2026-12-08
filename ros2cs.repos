@@ -24,9 +24,10 @@
 # - Updated the pin to the merged ros2cs PR #43 strict UTF-8 string and lifecycle contracts and PR #44 Humble/Jazzy/Lyrical Linux CI with the Humble rosidl_python pin.
 # - Updated the pin to the merged ros2cs PR #45 Linux standalone closure fix (Fast DDS 3, zenoh-c, Jazzy/Lyrical runtimes) for the Lyrical Docker CI.
 # - Pinned the ros2cs Windows typesupport exact-load and VC++ runtime branch (candidate pin until its PR merges).
+# - Updated the pin to the ros2cs v1.0.0-rc.2 release tag target (exact long-path loader, PR #48).
 #
 repositories:
   src/ros2cs/:
     type: git
     url:     https://github.com/JianbinLiu-CFLab/ros2cs.git
-    version: 26eed65f32181f2c51e8bdb90d922e9b3c8a9284
+    version: e7dc45b195b9c11eb8dbeea196945eb77a9b41c0

@@ -36,7 +36,7 @@ This fork consumes the maintained ros2cs fork through `ros2cs.repos`:
 
 ```text
 https://github.com/JianbinLiu-CFLab/ros2cs.git
-version: 444bb52247521c6057c00bf49d050f1a5e3dc14a
+version: e7dc45b195b9c11eb8dbeea196945eb77a9b41c0
 ```
 
 The `main` branch remains the active integration line, while public build inputs are pinned to verified commit hashes for reproducibility. Pin history and purpose are tracked in `ros2cs.repos`.
@@ -72,9 +72,9 @@ Linux:
 - Docker CI on Humble, Jazzy and Lyrical (`ros:<distro>-ros-base`): standalone build, `ros2cs` tests, managed DLL loadability, and a native closure check without the ROS underlay. See [docker/README.md](docker/README.md).
 - Local WSL2 (Ubuntu 24.04) Jazzy standalone ZIP and Linux Player status: see [README-UBUNTU.md](README-UBUNTU.md#current-verification-status).
 
-- Latest source release: [`v1.0.0-rc.1`](https://github.com/JianbinLiu-CFLab/ros2-for-unity/releases/tag/v1.0.0-rc.1).
-- Latest packaged Windows artifact: [`v1.0.0-rc.1`](https://github.com/JianbinLiu-CFLab/ros2-for-unity/releases/tag/v1.0.0-rc.1).
-- Current `v1.0.0-rc.1` artifacts: `Ros2ForUnity_humble_standalone_windows_x86_64.zip`, `Ros2ForUnity_jazzy_standalone_windows_x86_64.zip`, and `Ros2ForUnity_lyrical_standalone_windows_x86_64.zip`. The release publishes matching `.sha256.txt` and `.manifest.json` files next to each zip. Optional `.unitypackage` outputs are created by `create_unity_package.*` and include their own adjacent `.sha256.txt`; they are not covered by the zip manifests.
+- Latest source release: [`v1.0.0-rc.2`](https://github.com/JianbinLiu-CFLab/ros2-for-unity/releases/tag/v1.0.0-rc.2).
+- Latest packaged Windows artifact: [`v1.0.0-rc.2`](https://github.com/JianbinLiu-CFLab/ros2-for-unity/releases/tag/v1.0.0-rc.2).
+- Current `v1.0.0-rc.2` artifacts: `Ros2ForUnity_humble_standalone_windows_x86_64.zip`, `Ros2ForUnity_jazzy_standalone_windows_x86_64.zip`, and `Ros2ForUnity_lyrical_standalone_windows_x86_64.zip`. The release publishes matching `.sha256.txt` and `.manifest.json` files next to each zip. Optional `.unitypackage` outputs are created by `create_unity_package.*` and include their own adjacent `.sha256.txt`; they are not covered by the zip manifests.
 
 Not yet claimed:
 
@@ -117,10 +117,10 @@ RobotecAI pre-built [releases](https://github.com/RobotecAI/ros2-for-unity/relea
 
 For this fork's Humble/Jazzy/Lyrical Windows maintenance line, use the JianbinLiu-CFLab releases:
 
-- latest source release: [`v1.0.0-rc.1`](https://github.com/JianbinLiu-CFLab/ros2-for-unity/releases/tag/v1.0.0-rc.1)
-- latest packaged Windows artifact: [`v1.0.0-rc.1`](https://github.com/JianbinLiu-CFLab/ros2-for-unity/releases/tag/v1.0.0-rc.1)
+- latest source release: [`v1.0.0-rc.2`](https://github.com/JianbinLiu-CFLab/ros2-for-unity/releases/tag/v1.0.0-rc.2)
+- latest packaged Windows artifact: [`v1.0.0-rc.2`](https://github.com/JianbinLiu-CFLab/ros2-for-unity/releases/tag/v1.0.0-rc.2)
 - current Windows artifacts: `Ros2ForUnity_humble_standalone_windows_x86_64.zip`, `Ros2ForUnity_jazzy_standalone_windows_x86_64.zip`, and `Ros2ForUnity_lyrical_standalone_windows_x86_64.zip`
-- previous: [`v0.9.0`](https://github.com/JianbinLiu-CFLab/ros2-for-unity/releases/tag/v0.9.0)
+- previous: [`v1.0.0-rc.1`](https://github.com/JianbinLiu-CFLab/ros2-for-unity/releases/tag/v1.0.0-rc.1)
 
 ## Building
 
