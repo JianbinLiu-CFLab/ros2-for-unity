@@ -159,6 +159,9 @@ public class LifecycleTests
     }
 
     // Creates a package root whose plugin directory is at least minimumPluginDirectoryLength characters.
+    // The Editor's Mono FileStream cannot open paths of 260 characters or more (File.WriteAllBytes and
+    // File.ReadAllText fail even with LongPathsEnabled), while File.Copy and the directory APIs the
+    // bootstrap uses handle them, so the DLLs are copied into place.
     private static string CreateCustomPackage(int minimumPluginDirectoryLength, params string[] dllNames)
     {
         string packageRoot = System.IO.Path.Combine(
@@ -170,9 +173,17 @@ public class LifecycleTests
         }
         string pluginDirectory = CustomPluginDirectory(packageRoot);
         System.IO.Directory.CreateDirectory(pluginDirectory);
-        foreach (string name in dllNames)
+        string empty = System.IO.Path.GetTempFileName();
+        try
         {
-            System.IO.File.WriteAllBytes(System.IO.Path.Combine(pluginDirectory, name), new byte[0]);
+            foreach (string name in dllNames)
+            {
+                System.IO.File.Copy(empty, System.IO.Path.Combine(pluginDirectory, name));
+            }
+        }
+        finally
+        {
+            System.IO.File.Delete(empty);
         }
         return packageRoot;
     }
