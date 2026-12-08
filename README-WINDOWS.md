@@ -16,7 +16,7 @@ The Windows standalone packages cover ROS 2 Humble, Jazzy and Lyrical on Windows
 validation evidence and its scope are listed under
 [Current verification status](README.md#current-verification-status). Windows 11 should be verified
 separately before making release claims. Latest packaged Windows release:
-[`v1.0.0-rc.1`](https://github.com/JianbinLiu-CFLab/ros2-for-unity/releases/tag/v1.0.0-rc.1).
+[`v1.0.0-rc.2`](https://github.com/JianbinLiu-CFLab/ros2-for-unity/releases/tag/v1.0.0-rc.2).
 
 ## Current toolchain policy
 
