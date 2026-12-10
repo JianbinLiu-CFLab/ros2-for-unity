@@ -4,6 +4,8 @@
 # Purpose:
 # - Added strict/fail-fast Unity package creation.
 # - Sanitized Unity-version-derived temporary paths before filesystem use.
+# - Created the temporary Unity project in a fresh owner-only directory on every run instead of
+#   reusing a predictable shared /tmp path.
 
 set -euo pipefail
 
@@ -11,7 +13,7 @@ SCRIPT=$(readlink -f "$0")
 SCRIPTPATH=$(dirname "$SCRIPT")
 
 display_usage() {
-  echo "This script creates a temporary Unity project in '/tmp' directory, copy input asset and makes an unity package out of it. Valid Unity license is required."
+  echo "This script creates a fresh private Unity project under TMPDIR (default '/tmp'), copies the input asset and makes a unity package out of it. Valid Unity license is required."
   echo ""
   echo "Usage:"
   echo "create_unity_package.sh -u <UNITY_PATH> -i [INPUT_ASSET] -p [PACKAGE_NAME] -o [OUTPUT_DIR] [--distro DISTRO] [--platform PLATFORM]"
@@ -187,8 +189,11 @@ fi
 echo "Using \"${UNITY_PATH}\" editor."
 
 TMP_ROOT="${TMPDIR:-/tmp}"
-TMP_PROJECT_PATH="$TMP_ROOT/ros2cs_unity_project/$SAFE_UNITY_VERSION"
 mkdir -p "$TMP_ROOT"
+# A fresh owner-only directory per run: a predictable shared path could be pre-created by
+# another local user, whose Packages and ProjectSettings Unity would then load.
+TMP_PROJECT_ROOT=$(mktemp -d "${TMP_ROOT%/}/ros2cs_unity_project.XXXXXX")
+TMP_PROJECT_PATH="$TMP_PROJECT_ROOT/$SAFE_UNITY_VERSION"
 UNITY_LOG_DIR=$(mktemp -d "${TMP_ROOT%/}/ros2cs_unity_project_logs.XXXXXX")
 CREATE_PROJECT_LOG="$UNITY_LOG_DIR/create_$SAFE_UNITY_VERSION.log"
 EXPORT_PACKAGE_LOG="$UNITY_LOG_DIR/export_$SAFE_UNITY_VERSION.log"
@@ -199,26 +204,14 @@ if [ -z "$OUTPUT_PACKAGE_NAME" ]; then
 fi
 OUTPUT_PACKAGE_PATH="$OUTPUT_DIR/$OUTPUT_PACKAGE_NAME.unitypackage"
 # Create temp project
-if [ -d "$TMP_PROJECT_PATH" ]; then
-    if ! assert_project_sentinel "$TMP_PROJECT_PATH"; then
-        echo "Existing temporary project for Unity $UNITY_VERSION is incomplete; recreating it."
-        rm -rf "$TMP_PROJECT_PATH"
-    fi
+echo "Creating Unity temporary project for Unity $UNITY_VERSION in $TMP_PROJECT_PATH..."
+if ! "$UNITY_PATH" -createProject "$TMP_PROJECT_PATH" -batchmode -quit 2>&1 | tee "$CREATE_PROJECT_LOG"; then
+  echo "Unity project creation failed. See log: $CREATE_PROJECT_LOG" >&2
+  exit 1
 fi
-if [ -d "$TMP_PROJECT_PATH" ]; then
-    echo "Found existing temporary project for Unity $UNITY_VERSION."
-    rm -rf "$TMP_PROJECT_PATH/Assets"
-    mkdir -p "$TMP_PROJECT_PATH/Assets"
-else
-  echo "Creating Unity temporary project for Unity $UNITY_VERSION..."
-  if ! "$UNITY_PATH" -createProject "$TMP_PROJECT_PATH" -batchmode -quit 2>&1 | tee "$CREATE_PROJECT_LOG"; then
-    echo "Unity project creation failed. See log: $CREATE_PROJECT_LOG" >&2
-    exit 1
-  fi
-  if ! assert_project_sentinel "$TMP_PROJECT_PATH"; then
-    echo "Unity project creation completed but ProjectSettings/ProjectVersion.txt is missing. See log: $CREATE_PROJECT_LOG" >&2
-    exit 1
-  fi
+if ! assert_project_sentinel "$TMP_PROJECT_PATH"; then
+  echo "Unity project creation completed but ProjectSettings/ProjectVersion.txt is missing. See log: $CREATE_PROJECT_LOG" >&2
+  exit 1
 fi
 
 # Copy asset
@@ -246,8 +239,8 @@ assert_package_created "$OUTPUT_PACKAGE_PATH"
 write_sha256_file "$OUTPUT_PACKAGE_PATH"
 
 # Cleaning up happens only after a successful export so failed runs keep logs and project state for diagnosis.
+# Only the directory this run created is removed.
 echo "Cleaning up temporary project..."
-rm -rf "$TMP_PROJECT_PATH/Assets"
-mkdir -p "$TMP_PROJECT_PATH/Assets"
+rm -rf "$TMP_PROJECT_ROOT"
 
 echo "Done!"

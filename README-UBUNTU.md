@@ -76,6 +76,8 @@ Complete the prerequisites of this fork's `ros2cs`
     ./create_unity_package.sh -u <your-path-to-unity-editor-executable>
     ```
     > *NOTE* A Unity license is required. The script writes a matching `.sha256.txt` next to the package.
+    > Every run creates a new Unity project in a private `mktemp -d` directory under `TMPDIR` (default `/tmp`)
+    > and removes it after a successful export; a failed run keeps it for diagnosis. Projects are not reused.
 
 ### Checking the native closure
 
