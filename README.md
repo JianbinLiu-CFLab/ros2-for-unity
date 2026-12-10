@@ -36,7 +36,7 @@ This fork consumes the maintained ros2cs fork through `ros2cs.repos`:
 
 ```text
 https://github.com/JianbinLiu-CFLab/ros2cs.git
-version: e7dc45b195b9c11eb8dbeea196945eb77a9b41c0
+version: d7be9cddcc3bff57d1570b12674b464026f57a88
 ```
 
 The `main` branch remains the active integration line, while public build inputs are pinned to verified commit hashes for reproducibility. Pin history and purpose are tracked in `ros2cs.repos`.
