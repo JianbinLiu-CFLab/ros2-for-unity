@@ -57,6 +57,7 @@ function Assert-Absent([string]$Path) {
 
 New-Item -ItemType Directory -Path $work | Out-Null
 $previousRosRoot = $env:ROS2_ROOT
+$previousPath = $env:PATH
 try {
     New-Item -ItemType Directory -Path $plugins -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $repoRoot "deploy_unity_plugins.ps1") -Destination $fakeRepo
@@ -78,7 +79,8 @@ try {
     [IO.File]::WriteAllLines($interfaceIndex, @("msg/WidthProbe.idl", "msg/AB2D.idl", "srv/WidthService.idl"))
     New-FixtureFile "$plugins\$($package)_assembly.deps.json"
 
-    $env:ROS2_ROOT = $install
+    $env:ROS2_ROOT = ""
+    $env:PATH = "bin;$install\bin;$previousPath"
     $result = Invoke-Deploy $install
     if ($result.ExitCode -ne 0) { throw $result.Output }
     foreach ($name in $managedExcluded) {
@@ -125,6 +127,7 @@ try {
     Write-Host "PASS ABI fixture deployment exclusion and missing-index guard"
 } finally {
     $env:ROS2_ROOT = $previousRosRoot
+    $env:PATH = $previousPath
     $item = Get-Item -LiteralPath $work
     if ($item.Parent.FullName -eq $tempRoot -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         Remove-Item -LiteralPath $item.FullName -Recurse -Force

@@ -399,6 +399,9 @@ function Find-RosRootCandidates {
         }
 
         $root = Split-Path -Parent $pathDir
+        if ([string]::IsNullOrWhiteSpace($root)) {
+            continue
+        }
         if (Test-Path -LiteralPath (Join-Path -Path $root -ChildPath "share\ament_index")) {
             $roots.Add($root) | Out-Null
         }
