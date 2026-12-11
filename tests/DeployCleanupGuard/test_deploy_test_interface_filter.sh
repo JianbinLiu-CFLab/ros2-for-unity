@@ -91,7 +91,31 @@ assert_file "$install/share/$package/package.xml"
 assert_file "$install/share/$index/packages/$package"
 assert_file "$install/share/$index/rosidl_interfaces/$package"
 
+orphan="$work/orphan"
+mkdir -p "$orphan/lib/dotnet"
+touch "$orphan/lib/dotnet/"{ros2cs_common.dll,ros2cs_core.dll,test_msgs_assembly.dll}
+orphan_shim="lib${package}_srv_width_service__rosidl_typesupport_c_native.so.1"
+neighbor_shim="lib${package}_other_msg__rosidl_typesupport_c_native.so"
+touch "$orphan/lib/$orphan_shim" "$orphan/lib/$neighbor_shim"
+if env -u AMENT_PREFIX_PATH -u CMAKE_PREFIX_PATH -u ROS_DISTRO -u LD_LIBRARY_PATH ROS2_ROOT="$install" \
+  "$fake_repo/deploy_unity_plugins.sh" "$plugins" "$orphan" >"$work/orphan.log" 2>&1; then
+  echo "FAIL deployment accepted an orphan ABI shim without an interface index" >&2
+  failed=1
+elif ! grep -Fq 'without a usable ROSIDL index' "$work/orphan.log"; then
+  cat "$work/orphan.log" >&2
+  failed=1
+fi
+assert_file "$orphan/lib/$orphan_shim"
+assert_file "$plugins/test_msgs_assembly.dll"
+assert_file "$native/libtest_msgs__rosidl_generator_c.so"
+
+rm -- "$orphan/lib/$orphan_shim"
+env -u AMENT_PREFIX_PATH -u CMAKE_PREFIX_PATH -u ROS_DISTRO -u LD_LIBRARY_PATH ROS2_ROOT="$install" \
+  "$fake_repo/deploy_unity_plugins.sh" "$plugins" "$orphan"
+assert_file "$native/$neighbor_shim"
+assert_file "$plugins/test_msgs_assembly.dll"
+
 if [[ "$failed" -ne 0 ]]; then
   exit 1
 fi
-echo "PASS only the ABI test interface package is excluded from deployment"
+echo "PASS ABI fixture deployment exclusion and missing-index guard"

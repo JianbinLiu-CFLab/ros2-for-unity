@@ -55,12 +55,57 @@ require_glob() {
   echo "${matches[0]}"
 }
 
+require_test_artifact_absent() {
+  if [[ -e "$1" || -L "$1" ]]; then
+    echo "ABI test interface artifact was deployed at '$1'." >&2
+    exit 1
+  fi
+}
+
+check_abi_test_interface_artifacts() {
+  local package=ros2cs_abi_test_interfaces
+  local ros2cs_install_base="${R2FU_ROS2CS_INSTALL_BASE:-$workspace/src/ros2cs/install}"
+  local ros2cs_build_base="${R2FU_ROS2CS_BUILD_BASE:-$workspace/src/ros2cs/build}"
+  local fixture_manifest="$ros2cs_build_base/$package/install_manifest.txt"
+  local streaming_dir="$workspace/install/asset/StreamingAssets/Ros2ForUnity"
+  local file relative native_fixtures=0
+
+  require_file "$ros2cs_install_base/lib/dotnet/${package}_assembly.dll"
+  require_file "$fixture_manifest"
+  require_test_artifact_absent "$plugin_dir/${package}_assembly.dll"
+  require_test_artifact_absent "$native_dir/share/$package"
+  require_test_artifact_absent "$streaming_dir/share/$package"
+  while IFS= read -r file || [[ -n "$file" ]]; do
+    [[ "$file" == "$ros2cs_install_base/"* ]] || continue
+    relative="${file#"$ros2cs_install_base/"}"
+    case "$relative" in
+      lib/dotnet/"${package}_assembly."*)
+        require_test_artifact_absent "$plugin_dir/${relative##*/}" ;;
+      lib/*.so|lib/*.so.*|standalone/*.so|standalone/*.so.*|resources/*.so|resources/*.so.*)
+        if [[ "${relative#*/}" != */* ]]; then
+          require_file "$file"
+          require_test_artifact_absent "$native_dir/${relative##*/}"
+          native_fixtures=$((native_fixtures + 1))
+        fi ;;
+      share/ament_index/resource_index/*/"$package")
+        require_test_artifact_absent "$native_dir/$relative"
+        require_test_artifact_absent "$streaming_dir/$relative" ;;
+    esac
+  done < "$fixture_manifest"
+  if [[ "$native_fixtures" -eq 0 ]]; then
+    echo "No installed native ABI test interfaces were recorded in '$fixture_manifest'." >&2
+    exit 1
+  fi
+  echo "ABI test interface assembly retained in the install tree and $native_fixtures native fixture entries excluded."
+}
+
 require_file "$plugin_dir/ros2cs_common.dll"
 require_file "$plugin_dir/ros2cs_core.dll"
 
 require_glob "$native_dir/librcl.so*" >/dev/null
 require_glob "$native_dir/librmw_implementation.so*" >/dev/null
 require_glob "$native_dir/libyaml*.so*" >/dev/null
+check_abi_test_interface_artifacts
 
 require_min_count() {
   local label="$1"

@@ -41,6 +41,22 @@ jobs:
       - name: Test Unity package temporary project
         run: bash tests/CreateUnityPackage/test_create_unity_package_tmp.sh
 
+  windows-deployment:
+    name: Windows plugin deployment
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Test ABI fixture deployment exclusion
+        shell: powershell
+        run: .\tests\DeployCleanupGuard\test_deploy_test_interface_filter.ps1
+
+      - name: Test plugin cleanup guard
+        shell: powershell
+        run: .\tests\DeployCleanupGuard\test_deploy_cleanup_guard.ps1
+
   docker-ci:
     name: Linux ${{ matrix.ros_distro }} Docker CI smoke
     runs-on: ubuntu-latest

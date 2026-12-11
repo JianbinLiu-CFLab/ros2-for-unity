@@ -65,17 +65,41 @@ function Get-TestInterfaceNativeFilePattern {
     $role = "[a-z0-9]+(?:_[a-z0-9]+)*"
     $targets = @("${testInterfacePackage}__rosidl_(?:generator|typesupport)_$role")
     $index = Join-Path $installRoot "share\ament_index\resource_index\rosidl_interfaces\$testInterfacePackage"
-    if (Test-Path -LiteralPath $index -PathType Leaf) {
-        foreach ($entry in Get-Content -LiteralPath $index) {
-            if ($entry -cmatch '^(msg|srv)/([A-Za-z][A-Za-z0-9_]*)\.idl$') {
-                $kind = $Matches[1]
-                $name = ($Matches[2] -creplace '(.)([A-Z][a-z]+)', '$1_$2' -creplace '([a-z0-9])([A-Z])', '$1_$2').ToLowerInvariant()
-                if ($kind -eq "srv") { $name = "srv_$name" }
-                $targets += "${testInterfacePackage}_${name}__rosidl_typesupport_${role}_native"
+    $interfaceNames = @(
+        if (Test-Path -LiteralPath $index -PathType Leaf) {
+            foreach ($entry in Get-Content -LiteralPath $index) {
+                if ($entry -cmatch '^(msg|srv)/([A-Za-z][A-Za-z0-9_]*)\.idl$') {
+                    $kind = $Matches[1]
+                    $name = $Matches[2] -creplace '(.)([A-Z][a-z]+)', '$1_$2'
+                    $name = ($name -creplace '([a-z0-9])([A-Z])', '$1_$2').ToLowerInvariant()
+                    if ($kind -eq "srv") { $name = "srv_$name" }
+                    $name
+                }
+            }
+        }
+    )
+    $hasInterfaceIndex = $interfaceNames.Count -gt 0
+    if (-not $hasInterfaceIndex) {
+        $interfaceNames = @("width_probe", "srv_width_service")
+    }
+    foreach ($name in $interfaceNames) {
+        $targets += "${testInterfacePackage}_${name}__rosidl_typesupport_${role}_native"
+    }
+    $pattern = "^(?:$($targets -join '|'))\.(?:dll|lib|exp|pdb)$"
+
+    if (-not $hasInterfaceIndex) {
+        foreach ($directory in @("lib\dotnet", "bin", "standalone", "resources")) {
+            $source = Join-Path $installRoot $directory
+            if (-not (Test-Path -LiteralPath $source -PathType Container)) { continue }
+            $artifact = Get-ChildItem -LiteralPath $source -File |
+                Where-Object { $_.Name -like "$testInterfaceAssembly.*" -or $_.Name -match $pattern } |
+                Select-Object -First 1
+            if ($artifact) {
+                throw "Cannot deploy '$($artifact.FullName)' without a usable ROSIDL index at '$index'."
             }
         }
     }
-    return "^(?:$($targets -join '|'))\.(?:dll|lib|exp|pdb)$"
+    return $pattern
 }
 
 function Copy-FilesWithRobocopy {
@@ -414,6 +438,7 @@ try {
         $legacyNestedStreamingAssets = Join-Path -Path $assetRoot -ChildPath "StreamingAssets"
         $streamingAssetsShareDestination = Join-Path -Path $assetInstallRoot -ChildPath "StreamingAssets\Ros2ForUnity\share"
 
+        $testInterfaceNativePattern = Get-TestInterfaceNativeFilePattern
         Invoke-Timed "stale plugin cleanup" {
             Remove-DeployedPluginOutputs `
                 -PluginDir $pluginDir `
@@ -444,7 +469,6 @@ try {
         if (-not (Test-Path -LiteralPath $binDir)) {
             throw "Native library source directory does not exist: $binDir"
         }
-        $testInterfaceNativePattern = Get-TestInterfaceNativeFilePattern
         Invoke-Timed "native bin DLL deploy" {
             Copy-FilesWithRobocopy -Source $binDir -Destination $windowsPluginDir -Includes @("*.*") -Excludes @("*_py.dll", "*_python.dll") -ExcludeNamePattern $testInterfaceNativePattern
         }
