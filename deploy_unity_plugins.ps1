@@ -19,6 +19,8 @@ $scriptPath = Split-Path -Parent $MyInvocation.MyCommand.Definition
 if ([string]::IsNullOrEmpty($installRoot)) {
     $installRoot = Join-Path -Path $scriptPath -ChildPath "install"
 }
+$testInterfacePackage = "ros2cs_abi_test_interfaces"
+$testInterfaceAssembly = "${testInterfacePackage}_assembly"
 $script:TimingRows = New-Object System.Collections.Generic.List[object]
 $script:TotalStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 
@@ -59,16 +61,63 @@ function Write-TimingSummary {
     Write-Host ("  {0,-28} {1}" -f "total", (Format-Duration $script:TotalStopwatch.Elapsed))
 }
 
+function Get-TestInterfaceNativeFilePattern {
+    $role = "[a-z0-9]+(?:_[a-z0-9]+)*"
+    $targets = @("${testInterfacePackage}__rosidl_(?:generator|typesupport)_$role")
+    $index = Join-Path $installRoot "share\ament_index\resource_index\rosidl_interfaces\$testInterfacePackage"
+    $interfaceNames = @(
+        if (Test-Path -LiteralPath $index -PathType Leaf) {
+            foreach ($entry in Get-Content -LiteralPath $index) {
+                if ($entry -cmatch '^(msg|srv)/([A-Za-z][A-Za-z0-9_]*)\.idl$') {
+                    $kind = $Matches[1]
+                    $name = $Matches[2] -creplace '(.)([A-Z][a-z]+)', '$1_$2'
+                    $name = ($name -creplace '([a-z0-9])([A-Z])', '$1_$2').ToLowerInvariant()
+                    if ($kind -eq "srv") { $name = "srv_$name" }
+                    $name
+                }
+            }
+        }
+    )
+    $hasInterfaceIndex = $interfaceNames.Count -gt 0
+    if (-not $hasInterfaceIndex) {
+        $interfaceNames = @("width_probe", "srv_width_service")
+    }
+    foreach ($name in $interfaceNames) {
+        $targets += "${testInterfacePackage}_${name}__rosidl_typesupport_${role}_native"
+    }
+    $pattern = "^(?:$($targets -join '|'))\.(?:dll|lib|exp|pdb)$"
+
+    if (-not $hasInterfaceIndex) {
+        foreach ($directory in @("lib\dotnet", "bin", "standalone", "resources")) {
+            $source = Join-Path $installRoot $directory
+            if (-not (Test-Path -LiteralPath $source -PathType Container)) { continue }
+            $artifact = Get-ChildItem -LiteralPath $source -File |
+                Where-Object { $_.Name -like "$testInterfaceAssembly.*" -or $_.Name -match $pattern } |
+                Select-Object -First 1
+            if ($artifact) {
+                throw "Cannot deploy '$($artifact.FullName)' without a usable ROSIDL index at '$index'."
+            }
+        }
+    }
+    return $pattern
+}
+
 function Copy-FilesWithRobocopy {
     param(
         [Parameter(Mandatory=$true)][string]$Source,
         [Parameter(Mandatory=$true)][string]$Destination,
         [string[]]$Includes = @("*.*"),
-        [string[]]$Excludes = @()
+        [string[]]$Excludes = @(),
+        [string]$ExcludeNamePattern
     )
 
     if (-not (Test-Path -LiteralPath $Source)) {
         throw "Copy source directory does not exist: $Source"
+    }
+    if ($ExcludeNamePattern) {
+        $Excludes += @(Get-ChildItem -LiteralPath $Source -File |
+            Where-Object { $_.Name -match $ExcludeNamePattern } |
+            Select-Object -ExpandProperty Name)
     }
     $robocopyArgs = @($Source, $Destination)
     $robocopyArgs += $Includes
@@ -152,7 +201,7 @@ function Remove-DeployedPluginOutputs {
     }
 
     Get-ChildItem -LiteralPath $PluginDir -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.Extension -eq ".dll" -or $_.Name -eq "metadata_ros2cs.xml" } |
+        Where-Object { $_.Extension -eq ".dll" -or $_.Name -eq "metadata_ros2cs.xml" -or $_.Name -like "$testInterfaceAssembly.*" } |
         Remove-Item -Force
 }
 
@@ -181,6 +230,12 @@ function Copy-FilePreservingRelativePath {
         [Parameter(Mandatory=$true)][string]$RelativePath
     )
 
+    $parts = $RelativePath -split '[\\/]'
+    if ($parts[0] -ceq $testInterfacePackage -or
+        ($parts.Count -eq 4 -and $parts[0] -ceq "ament_index" -and
+         $parts[1] -ceq "resource_index" -and $parts[3] -ceq $testInterfacePackage)) {
+        return
+    }
     $source = Join-Path -Path $SourceRoot -ChildPath $RelativePath
     if (-not (Test-Path -LiteralPath $source)) {
         return
@@ -344,6 +399,9 @@ function Find-RosRootCandidates {
         }
 
         $root = Split-Path -Parent $pathDir
+        if ([string]::IsNullOrWhiteSpace($root)) {
+            continue
+        }
         if (Test-Path -LiteralPath (Join-Path -Path $root -ChildPath "share\ament_index")) {
             $roots.Add($root) | Out-Null
         }
@@ -383,6 +441,7 @@ try {
         $legacyNestedStreamingAssets = Join-Path -Path $assetRoot -ChildPath "StreamingAssets"
         $streamingAssetsShareDestination = Join-Path -Path $assetInstallRoot -ChildPath "StreamingAssets\Ros2ForUnity\share"
 
+        $testInterfaceNativePattern = Get-TestInterfaceNativeFilePattern
         Invoke-Timed "stale plugin cleanup" {
             Remove-DeployedPluginOutputs `
                 -PluginDir $pluginDir `
@@ -402,7 +461,7 @@ try {
             throw "Managed plugin source directory does not exist: $dotnetDir"
         }
         Invoke-Timed "managed DLL deploy" {
-            Copy-FilesWithRobocopy -Source $dotnetDir -Destination $pluginDir -Includes @("*.*") -Excludes @("*.pdb")
+            Copy-FilesWithRobocopy -Source $dotnetDir -Destination $pluginDir -Includes @("*.*") -Excludes @("*.pdb", "$testInterfaceAssembly.*")
         }
         Assert-RequiredFile (Join-Path -Path $pluginDir -ChildPath "ros2cs_common.dll")
         Assert-RequiredFile (Join-Path -Path $pluginDir -ChildPath "ros2cs_core.dll")
@@ -414,7 +473,7 @@ try {
             throw "Native library source directory does not exist: $binDir"
         }
         Invoke-Timed "native bin DLL deploy" {
-            Copy-FilesWithRobocopy -Source $binDir -Destination $windowsPluginDir -Includes @("*.*") -Excludes @("*_py.dll", "*_python.dll")
+            Copy-FilesWithRobocopy -Source $binDir -Destination $windowsPluginDir -Includes @("*.*") -Excludes @("*_py.dll", "*_python.dll") -ExcludeNamePattern $testInterfaceNativePattern
         }
 
         # Standalone/resource outputs are optional; non-standalone builds must still deploy the core plugins.
@@ -422,14 +481,14 @@ try {
         $hasStandaloneDir = Test-Path -LiteralPath $standaloneDir
         if($hasStandaloneDir) {
             Invoke-Timed "standalone DLL deploy" {
-                Copy-FilesWithRobocopy -Source $standaloneDir -Destination $windowsPluginDir -Includes @("*.dll")
+                Copy-FilesWithRobocopy -Source $standaloneDir -Destination $windowsPluginDir -Includes @("*.dll") -ExcludeNamePattern $testInterfaceNativePattern
             }
         }
         $resourcesDir = Join-Path -Path $installRoot -ChildPath "resources"
         $hasResourcesDir = Test-Path -LiteralPath $resourcesDir
         if($hasResourcesDir) {
             Invoke-Timed "resource DLL deploy" {
-                Copy-FilesWithRobocopy -Source $resourcesDir -Destination $windowsPluginDir -Includes @("*.dll")
+                Copy-FilesWithRobocopy -Source $resourcesDir -Destination $windowsPluginDir -Includes @("*.dll") -ExcludeNamePattern $testInterfaceNativePattern
             }
         }
 

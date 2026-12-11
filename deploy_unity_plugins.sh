@@ -136,7 +136,7 @@ remove_deployed_plugin_outputs() {
   fi
   # Remove both the current native output and the legacy nested StreamingAssets layout from older builds.
   rm -rf "$nativePluginDir" "$streamingAssetsShareDestination" "$legacyNestedStreamingAssets" || return
-  find "$pluginDir" -maxdepth 1 -type f \( -name "*.dll" -o -name "metadata_ros2cs.xml" \) -delete || return
+  find "$pluginDir" -maxdepth 1 -type f \( -name "*.dll" -o -name "metadata_ros2cs.xml" -o -name "$test_interface_assembly.*" \) -delete || return
 }
 
 copy_file_preserving_relative_path() {
@@ -144,6 +144,9 @@ copy_file_preserving_relative_path() {
   local source_root="$1"
   local destination_root="$2"
   local relative_path="$3"
+  case "$relative_path" in
+    "$test_interface_package"/*|ament_index/resource_index/*/"$test_interface_package") return 0 ;;
+  esac
   local source_file="$source_root/$relative_path"
   local destination_file="$destination_root/$relative_path"
 
@@ -394,6 +397,8 @@ fi
 
 pluginDir=${1%/}
 installRoot=${2:-"$SCRIPTPATH/install"}
+test_interface_package=ros2cs_abi_test_interfaces
+test_interface_assembly="${test_interface_package}_assembly"
 nativePluginDir="${pluginDir}/Linux/x86_64"
 assetRoot=$(dirname "$pluginDir")
 assetInstallRoot=$(dirname "$assetRoot")
@@ -427,9 +432,46 @@ require_any_file_glob() {
   exit 1
 }
 
+role='[a-z0-9]+(_[a-z0-9]+)*'
+test_interface_targets="${test_interface_package}__rosidl_(generator|typesupport)_$role"
+interface_index="$installRoot/share/ament_index/resource_index/rosidl_interfaces/$test_interface_package"
+interface_names=()
+if [[ -f "$interface_index" ]]; then
+  while IFS= read -r entry || [[ -n "$entry" ]]; do
+    if [[ "$entry" =~ ^(msg|srv)/([A-Za-z][A-Za-z0-9_]*)\.idl$ ]]; then
+      kind="${BASH_REMATCH[1]}"
+      name="$(printf '%s' "${BASH_REMATCH[2]}" | sed -E 's/(.)([A-Z][a-z]+)/\1_\2/g; s/([a-z0-9])([A-Z])/\1_\2/g' | tr '[:upper:]' '[:lower:]')"
+      if [[ "$kind" == srv ]]; then name="srv_$name"; fi
+      interface_names+=("$name")
+    fi
+  done < "$interface_index"
+fi
+has_interface_index=true
+if [[ "${#interface_names[@]}" -eq 0 ]]; then
+  has_interface_index=false
+  interface_names=(width_probe srv_width_service)
+fi
+for name in "${interface_names[@]}"; do
+  test_interface_targets+="|${test_interface_package}_${name}__rosidl_typesupport_${role}_native"
+done
+test_interface_native_pattern=".*/lib($test_interface_targets)\.(so(\.[0-9]+)*|a)"
+native_files=(-regextype posix-extended \( -type f -o -type l \) -not -regex "$test_interface_native_pattern")
+
+if [[ "$has_interface_index" == false ]]; then
+  for source in "$installRoot/lib/dotnet" "$installRoot/lib" "$installRoot/standalone" "$installRoot/resources"; do
+    if [[ ! -d "$source" ]]; then continue; fi
+    artifact="$(find "$source" -regextype posix-extended -maxdepth 1 \( -type f -o -type l \) \
+      \( -name "$test_interface_assembly.*" -o -regex "$test_interface_native_pattern" \) -print -quit)"
+    if [[ -n "$artifact" ]]; then
+      echo "Cannot deploy '$artifact' without a usable ROSIDL index at '$interface_index'." >&2
+      exit 1
+    fi
+  done
+fi
+
 run_timed "stale plugin cleanup" remove_deployed_plugin_outputs
 mkdir -p "${nativePluginDir}/"
-run_timed "managed DLL deploy" copy_find_batch "$installRoot/lib/dotnet/" "${pluginDir}" -type f -not -name "*.pdb"
+run_timed "managed DLL deploy" copy_find_batch "$installRoot/lib/dotnet/" "${pluginDir}" -type f -not -name "*.pdb" -not -name "$test_interface_assembly.*"
 for required_managed in ros2cs_common.dll ros2cs_core.dll; do
   if [ ! -f "${pluginDir}/${required_managed}" ]; then
     echo "Required deployed managed file is missing: ${pluginDir}/${required_managed}" >&2
@@ -438,11 +480,11 @@ for required_managed in ros2cs_common.dll ros2cs_core.dll; do
 done
 # Standalone/resource outputs are optional; non-standalone builds must still deploy the core plugins.
 if [ -d "$installRoot/standalone" ]; then
-  run_timed "standalone native deploy" copy_find_batch "$installRoot/standalone" "${nativePluginDir}/" \( -type f -o -type l \)
+  run_timed "standalone native deploy" copy_find_batch "$installRoot/standalone" "${nativePluginDir}/" "${native_files[@]}"
 fi
-run_timed "native lib deploy" copy_find_batch "$installRoot/lib/" "${nativePluginDir}/" \( -type f -o -type l \) -not -name "*_python.so"
+run_timed "native lib deploy" copy_find_batch "$installRoot/lib/" "${nativePluginDir}/" "${native_files[@]}" -not -name "*_python.so"
 if [ -d "$installRoot/resources" ]; then
-  run_timed "resource native deploy" copy_find_batch "$installRoot/resources" "${nativePluginDir}/" \( -type f -o -type l \) -name "*.so"
+  run_timed "resource native deploy" copy_find_batch "$installRoot/resources" "${nativePluginDir}/" "${native_files[@]}" -name "*.so"
 fi
 
 while IFS= read -r ros_root; do
