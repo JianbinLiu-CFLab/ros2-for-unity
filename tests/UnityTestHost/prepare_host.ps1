@@ -60,5 +60,6 @@ if ($SourceCheckout) {
     r2fuScriptsDirty = $scriptsDirty
     powerShellVersion = $PSVersionTable.PSVersion.ToString()
     expandArchiveModulePath = $archiveModule.Path
+    expandArchiveModuleVersion = $archiveModule.Version.ToString()
 } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $hostRoot "test-input.json") -Encoding UTF8
 Remove-Item -LiteralPath $tempRoot -Recurse -Force

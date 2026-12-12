@@ -57,6 +57,10 @@ jobs:
         shell: powershell
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\DeployCleanupGuard\test_deploy_cleanup_guard.ps1
 
+      - name: Test Unity host PowerShell selection
+        shell: pwsh
+        run: pwsh.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\tests\UnityTestHost\test_run_host.ps1
+
   docker-ci:
     name: Linux ${{ matrix.ros_distro }} Docker CI smoke
     runs-on: ubuntu-latest
