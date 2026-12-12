@@ -16,7 +16,7 @@ The Windows standalone packages cover ROS 2 Humble, Jazzy and Lyrical on Windows
 validation evidence and its scope are listed under
 [Current verification status](README.md#current-verification-status). Windows 11 should be verified
 separately before making release claims. Latest packaged Windows release:
-[`v1.0.0`](https://github.com/JianbinLiu-CFLab/ros2-for-unity/releases/tag/v1.0.0).
+[`v1.1.0`](https://github.com/JianbinLiu-CFLab/ros2-for-unity/releases/tag/v1.1.0).
 
 ## Current toolchain policy
 
@@ -83,14 +83,16 @@ It is necessary to complete the `ros2cs` Windows prerequisites for the same bran
 
 ## Unity test host
 
-`tests/UnityTestHost` is a minimal Unity 6000.3.14f1 project with EditMode/PlayMode tests and a Player probe. It is never shipped in the asset or ZIP. Run from that folder:
+`tests/UnityTestHost` is a minimal Unity 6000.3.14f1 project with EditMode/PlayMode tests and a Player probe. It is never shipped in the asset or ZIP.
+
+`run_host.cmd` starts `pwsh.exe` from `PATH` by default. When `pwsh.exe` is unavailable, it starts Windows PowerShell 5.1 with a fresh module search path. Run these commands from the test host folder.
 
 ```powershell
-# Extract a release ZIP into Assets/Ros2ForUnity; -SourceCheckout replaces its Scripts with a checkout under test.
-.\prepare_host.ps1 -ReleaseZip <path-to-zip> -SourceCheckout <r2fu-checkout>
-.\run_tests.ps1 -TestPlatform EditMode -Results editmode.xml
-.\run_tests.ps1 -TestPlatform PlayMode -Results playmode.xml
-.\build_player.ps1 -Backend IL2CPP -Output <dir>\R2FU-TestHost.exe -Run -RunCount 10
+# -SourceCheckout replaces the extracted asset's Scripts with the checkout under test.
+.\run_host.cmd .\prepare_host.ps1 -ReleaseZip "<path-to-zip>" -SourceCheckout "<r2fu-checkout>"
+.\run_host.cmd .\run_tests.ps1 -TestPlatform EditMode -Results editmode.xml
+.\run_host.cmd .\run_tests.ps1 -TestPlatform PlayMode -Results playmode.xml
+.\run_host.cmd .\build_player.ps1 -Backend IL2CPP -Output "<dir>\R2FU-TestHost.exe" -Run -RunCount 10
 ```
 
 The test XML and the exit code are the evidence. The tests need the Unity Package Manager, so `-noUpm` is not used here.
