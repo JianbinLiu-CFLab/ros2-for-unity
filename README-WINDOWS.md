@@ -95,7 +95,15 @@ It is necessary to complete the `ros2cs` Windows prerequisites for the same bran
 .\run_host.cmd .\build_player.ps1 -Backend IL2CPP -Output "<dir>\R2FU-TestHost.exe" -Run -RunCount 10
 ```
 
-The test XML and the exit code are the evidence. The tests need the Unity Package Manager, so `-noUpm` is not used here.
+Host preparation writes `test-input.json` with the ZIP SHA-256, R2FU checkout
+revision, PowerShell engine version, and the loaded Archive module path and
+version. Keep it with the test XML and process exit code. The tests need the
+Unity Package Manager, so `-noUpm` is not used here.
+
+The Windows plugin deployment CI job also exercises the launcher with a fixture
+ZIP on PowerShell 7 and Windows PowerShell 5.1. From the repository root, run
+`pwsh.exe -NoProfile -File .\tests\UnityTestHost\test_run_host.ps1` on Windows
+with both engines installed to repeat that check.
 
 ## Native plugin directories and long paths
 
