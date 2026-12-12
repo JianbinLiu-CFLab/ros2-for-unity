@@ -4,12 +4,26 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+if ($PSVersionTable.PSEdition -eq "Desktop") {
+    $pwsh = Get-Command pwsh.exe -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1 -ExpandProperty Source
+    if ($pwsh) {
+        $arguments = @("-NoProfile", "-NonInteractive", "-File", $PSCommandPath, "-ReleaseZip", $ReleaseZip)
+        if ($SourceCheckout) { $arguments += @("-SourceCheckout", $SourceCheckout) }
+        & $pwsh @arguments
+        exit $LASTEXITCODE
+    }
+} elseif ($PSVersionTable.PSVersion.Major -lt 7) {
+    throw "Unity test host preparation requires PowerShell 7 or Windows PowerShell 5.1."
+}
+$archiveModule = Import-Module (Join-Path $PSHOME "Modules\Microsoft.PowerShell.Archive\Microsoft.PowerShell.Archive.psd1") -Force -PassThru
+Write-Host "PowerShell $($PSVersionTable.PSVersion) | Expand-Archive module $($archiveModule.Path)"
 $hostRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $assetRoot = Join-Path $hostRoot "Assets\Ros2ForUnity"
 $tempRoot = Join-Path $hostRoot ".asset-extract"
 if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }
 New-Item -ItemType Directory -Path $tempRoot | Out-Null
-Expand-Archive -LiteralPath (Resolve-Path $ReleaseZip) -DestinationPath $tempRoot -Force
+Microsoft.PowerShell.Archive\Expand-Archive -LiteralPath (Resolve-Path $ReleaseZip) -DestinationPath $tempRoot -Force
 $assetSource = Get-ChildItem -LiteralPath $tempRoot -Directory -Recurse | Where-Object { $_.Name -eq "Ros2ForUnity" } | Select-Object -First 1
 if ($null -eq $assetSource) { throw "Ros2ForUnity asset was not found in $ReleaseZip" }
 if (Test-Path -LiteralPath $assetRoot) { Remove-Item -LiteralPath $assetRoot -Recurse -Force }
@@ -44,5 +58,8 @@ if ($SourceCheckout) {
     zipSha256 = $sha
     r2fuCommit = $commit
     r2fuScriptsDirty = $scriptsDirty
+    powerShellVersion = $PSVersionTable.PSVersion.ToString()
+    expandArchiveModulePath = $archiveModule.Path
+    expandArchiveModuleVersion = $archiveModule.Version.ToString()
 } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $hostRoot "test-input.json") -Encoding UTF8
 Remove-Item -LiteralPath $tempRoot -Recurse -Force
