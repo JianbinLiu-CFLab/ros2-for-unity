@@ -16,6 +16,7 @@ namespace ROS2
 
     internal interface INode
     {
+        bool IsDisposed { get; }
         Publisher<T> CreatePublisher<T>(string topic, QualityOfServiceProfile qos) where T : Message, new() => throw new NotSupportedException();
         Subscription<T> CreateSubscription<T>(string topic, Action<T> callback, QualityOfServiceProfile qos) where T : Message, new() => throw new NotSupportedException();
         Service<I, O> CreateService<I, O>(string topic, Func<I, O> callback, QualityOfServiceProfile qos) where I : Message, new() where O : Message, new() => throw new NotSupportedException();
@@ -57,13 +58,17 @@ namespace ROS2
 
     internal static class Ros2cs
     {
-        private sealed class NativeNode : INode { }
+        private sealed class NativeNode : INode
+        {
+            public bool IsDisposed { get; init; }
+        }
 
         private static bool initialized;
         private static bool shutdownPending;
         private static Exception terminalShutdownError;
         internal static int ShutdownCalls;
         internal static int RemoveNodeCalls;
+        internal static bool DisposeCreatedNodeBeforeReturn;
         internal static Action OnShutdown = () => { };
         internal static Func<NativeReleaseResult> ShutdownOutcome = () => NativeReleaseResult.Succeeded;
         internal static Func<INode, NativeReleaseResult> NodeOutcome = _ => NativeReleaseResult.Succeeded;
@@ -94,7 +99,7 @@ namespace ROS2
 
         internal static bool Ok() => initialized;
         internal static string GetRMWImplementation() => OnGetRmwImplementation();
-        internal static INode CreateNode(string name) => new NativeNode();
+        internal static INode CreateNode(string name) => new NativeNode { IsDisposed = DisposeCreatedNodeBeforeReturn };
         internal static void SpinOnce(System.Collections.Generic.List<INode> nodes, double timeout) { }
 
         internal static bool RemoveNode(INode node)

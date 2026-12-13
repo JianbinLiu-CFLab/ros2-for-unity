@@ -87,6 +87,10 @@ public class ROS2Node : IDisposable
         contextGeneration = generation;
         name = unityROS2NodeName;
         node = Ros2cs.CreateNode(name);
+        if (node.IsDisposed)
+        {
+            throw new ObjectDisposedException(nameof(ROS2Node), $"ROS2 node '{name}' was disposed during creation.");
+        }
         NativeNode = node;
         clock = new ROS2Clock();
     }

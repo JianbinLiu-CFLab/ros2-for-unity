@@ -23,11 +23,12 @@ internal static class Program
         try
         {
 #if TEST_UNITY_COMPONENT
-            Action[] tests = [DeferredComponentNodeReleasePreservesTerminalFailure];
+            Action[] tests = [DeferredComponentNodeReleasePreservesTerminalFailure, ComponentRejectsNodeDisposedDuringCreation];
 #else
             Action[] tests = args.Length == 0
-                ? [WaitsForNotification, ConsumesNotificationDuringAttempt, SchedulesNotificationAtBudgetLimit,
-                    LastOwnerReleaseCompletesPendingShutdown, StandaloneContextReinitializes, NativeFailureBlocksFurtherShutdownAndInit]
+                ? [CoreRejectsNodeDisposedDuringCreation, WaitsForNotification, ConsumesNotificationDuringAttempt,
+                    SchedulesNotificationAtBudgetLimit, LastOwnerReleaseCompletesPendingShutdown,
+                    StandaloneContextReinitializes, NativeFailureBlocksFurtherShutdownAndInit]
                 : args[0] switch
                 {
                     "retry-recovery" => [RetryBudgetExhaustionAllowsExplicitRecovery],
@@ -568,6 +569,21 @@ internal static class Program
     }
 
 #if TEST_UNITY_COMPONENT
+    private static void ComponentRejectsNodeDisposedDuringCreation()
+    {
+        var component = new ROS2UnityComponent();
+        try
+        {
+            CheckNodeCreationRejectsDisposedNode(component.CreateNode);
+        }
+        finally
+        {
+            typeof(ROS2UnityComponent).GetMethod("OnDestroy",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .Invoke(component, null);
+        }
+    }
+
     private static void DeferredComponentNodeReleasePreservesTerminalFailure()
     {
         var component = new ROS2UnityComponent();
@@ -615,6 +631,32 @@ internal static class Program
         }
     }
 #endif
+
+    private static void CoreRejectsNodeDisposedDuringCreation()
+    {
+        using var core = new ROS2UnityCore();
+        CheckNodeCreationRejectsDisposedNode(core.CreateNode);
+    }
+
+    private static void CheckNodeCreationRejectsDisposedNode(Func<string, ROS2Node> createNode)
+    {
+        const string name = "disposed_during_creation";
+        Ros2cs.DisposeCreatedNodeBeforeReturn = true;
+        try
+        {
+            createNode(name);
+            throw new InvalidOperationException("CreateNode returned a node already disposed by ros2cs");
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            Ros2cs.DisposeCreatedNodeBeforeReturn = false;
+        }
+
+        Check(createNode(name) != null, "A rejected node must leave its name available");
+    }
 
     private static void SuccessfulInitClearsPriorNodeReleaseErrors()
     {
