@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using System.Diagnostics;
 using System.Reflection;
@@ -60,6 +61,74 @@ public class LifecycleTests
         }
         WaitForShutdownResult();
         Assert.That(ROS2UnityCore.LastContextShutdownResult, Is.EqualTo(NativeReleaseResult.Succeeded));
+    }
+
+    [Test]
+    public void CoreRejectsNodeDisposedByCreationLogCallback()
+    {
+        var core = new ROS2UnityCore();
+        LogLevel previousLevel = Ros2csLogger.LogLevel;
+        bool shutdownCalled = false;
+        try
+        {
+            Assert.That(core.Ok(), Is.True);
+            Ros2csLogger.SetCallback(LogLevel.INFO, message =>
+            {
+                if (!shutdownCalled && message is string text && text.Contains("Node initialized"))
+                {
+                    shutdownCalled = true;
+                    Ros2cs.Shutdown();
+                }
+            });
+            Ros2csLogger.LogLevel = LogLevel.INFO;
+
+            Exception creationError = null;
+            try
+            {
+                core.CreateNode("r2fu_shutdown_during_node_creation");
+            }
+            catch (Exception error)
+            {
+                creationError = error;
+            }
+
+            Assert.That(shutdownCalled, Is.True, "The creation callback must shut down ros2cs.");
+            Assert.That(Ros2cs.Ok(), Is.False, "The callback must finish native shutdown.");
+            Assert.That(creationError, Is.TypeOf<ObjectDisposedException>(),
+                "R2FU must reject the node disposed during native creation.");
+        }
+        finally
+        {
+            Ros2csLogger.SetCallback(LogLevel.INFO, UnityEngine.Debug.Log);
+            Ros2csLogger.LogLevel = previousLevel;
+            core.DestroyNow();
+            WaitForShutdownResult();
+        }
+    }
+
+    [Test]
+    public void CoreReleasesNodeDisposedByShutdownAfterCreation()
+    {
+        var core = new ROS2UnityCore();
+        try
+        {
+            Assert.That(core.Ok(), Is.True);
+            ROS2Node node = core.CreateNode("r2fu_shutdown_after_node_creation");
+            INode native = NativeNode(node);
+
+            Ros2cs.Shutdown();
+
+            Assert.That(native.IsDisposed, Is.True, "Shutdown must dispose the registered native node.");
+            Assert.That(() => node.CreatePublisher<std_msgs.msg.String>("/r2fu_disposed_node_topic"),
+                Throws.InvalidOperationException, "A node of a shut down context must reject entity creation.");
+            Assert.That(core.TryRemoveNode(node), Is.True,
+                "The owner must release a node that a shutdown disposed after registration.");
+        }
+        finally
+        {
+            core.DestroyNow();
+            WaitForShutdownResult();
+        }
     }
 
     [Test]
