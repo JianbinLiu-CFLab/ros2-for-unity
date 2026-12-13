@@ -23,10 +23,13 @@ internal static class Program
         try
         {
 #if TEST_UNITY_COMPONENT
-            Action[] tests = [DeferredComponentNodeReleasePreservesTerminalFailure, ComponentRejectsNodeDisposedDuringCreation];
+            Action[] tests = [DeferredComponentNodeReleasePreservesTerminalFailure,
+                ComponentRejectsNodeDisposedDuringCreation, ComponentRejectsNodeDisposedBeforePublication,
+                ComponentReleasesNodeDisposedAfterPublication];
 #else
             Action[] tests = args.Length == 0
-                ? [CoreRejectsNodeDisposedDuringCreation, WaitsForNotification, ConsumesNotificationDuringAttempt,
+                ? [CoreRejectsNodeDisposedDuringCreation, CoreRejectsNodeDisposedBeforePublication,
+                    CoreReleasesNodeDisposedAfterPublication, WaitsForNotification, ConsumesNotificationDuringAttempt,
                     SchedulesNotificationAtBudgetLimit, LastOwnerReleaseCompletesPendingShutdown,
                     StandaloneContextReinitializes, NativeFailureBlocksFurtherShutdownAndInit]
                 : args[0] switch
@@ -571,10 +574,28 @@ internal static class Program
 #if TEST_UNITY_COMPONENT
     private static void ComponentRejectsNodeDisposedDuringCreation()
     {
+        WithComponent(component =>
+            CheckNodeCreationRejectsDisposedNode(component, component.CreateNode, disposeDuringClockCreation: false));
+    }
+
+    private static void ComponentRejectsNodeDisposedBeforePublication()
+    {
+        WithComponent(component =>
+            CheckNodeCreationRejectsDisposedNode(component, component.CreateNode, disposeDuringClockCreation: true));
+    }
+
+    private static void ComponentReleasesNodeDisposedAfterPublication()
+    {
+        WithComponent(component => CheckNodeDisposedAfterPublicationIsReleased(
+            component, component.CreateNode, node => component.TryRemoveNode(node)));
+    }
+
+    private static void WithComponent(Action<ROS2UnityComponent> test)
+    {
         var component = new ROS2UnityComponent();
         try
         {
-            CheckNodeCreationRejectsDisposedNode(component.CreateNode);
+            test(component);
         }
         finally
         {
@@ -635,13 +656,53 @@ internal static class Program
     private static void CoreRejectsNodeDisposedDuringCreation()
     {
         using var core = new ROS2UnityCore();
-        CheckNodeCreationRejectsDisposedNode(core.CreateNode);
+        CheckNodeCreationRejectsDisposedNode(core, core.CreateNode, disposeDuringClockCreation: false);
     }
 
-    private static void CheckNodeCreationRejectsDisposedNode(Func<string, ROS2Node> createNode)
+    private static void CoreRejectsNodeDisposedBeforePublication()
+    {
+        using var core = new ROS2UnityCore();
+        CheckNodeCreationRejectsDisposedNode(core, core.CreateNode, disposeDuringClockCreation: true);
+    }
+
+    private static void CoreReleasesNodeDisposedAfterPublication()
+    {
+        using var core = new ROS2UnityCore();
+        CheckNodeDisposedAfterPublicationIsReleased(core, core.CreateNode, node => core.TryRemoveNode(node));
+    }
+
+    /// <summary>
+    /// ros2cs reports an already released node as AlreadyReleased from TryRemoveNode.
+    /// </summary>
+    private static NativeReleaseResult ReleaseLikeRos2cs(INode native) =>
+        native.IsDisposed ? NativeReleaseResult.AlreadyReleased : NativeReleaseResult.Succeeded;
+
+    private static int NativeNodeCount(object owner) =>
+        ((System.Collections.Generic.List<INode>)owner.GetType()
+            .GetField("ros2csNodes", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+            .GetValue(owner)).Count;
+
+    // disposeDuringClockCreation models a Shutdown on another thread that runs after the constructor
+    // check and before the owner publishes the node.
+    private static void CheckNodeCreationRejectsDisposedNode(
+        object owner, Func<string, ROS2Node> createNode, bool disposeDuringClockCreation)
     {
         const string name = "disposed_during_creation";
-        Ros2cs.DisposeCreatedNodeBeforeReturn = true;
+        int disposedClocks = 0;
+        int nativeRemovals = Ros2cs.RemoveNodeCalls;
+        ROS2Clock.OnDispose = () => disposedClocks++;
+        Ros2cs.NodeOutcome = ReleaseLikeRos2cs;
+        Ros2cs.OnNodeCreated = node =>
+        {
+            if (disposeDuringClockCreation)
+            {
+                ROS2Clock.OnCreate = () => node.IsDisposed = true;
+            }
+            else
+            {
+                node.IsDisposed = true;
+            }
+        };
         try
         {
             createNode(name);
@@ -652,10 +713,52 @@ internal static class Program
         }
         finally
         {
-            Ros2cs.DisposeCreatedNodeBeforeReturn = false;
+            Ros2cs.OnNodeCreated = null;
+            ROS2Clock.OnCreate = null;
+            ROS2Clock.OnDispose = null;
+            Ros2cs.NodeOutcome = _ => NativeReleaseResult.Succeeded;
         }
 
+        // The constructor rejects before the clock exists. A later rejection releases the facade,
+        // which asks ros2cs once and receives AlreadyReleased.
+        int expectedReleases = disposeDuringClockCreation ? 1 : 0;
+        Check(disposedClocks == expectedReleases, "Rejected creation did not release its clock exactly once");
+        Check(Ros2cs.RemoveNodeCalls - nativeRemovals == expectedReleases,
+            "Rejected creation did not report the native release recorded by ros2cs");
+        Check(NativeNodeCount(owner) == 0, "A rejected node reached the executor");
         Check(createNode(name) != null, "A rejected node must leave its name available");
+        Check(NativeNodeCount(owner) == 1, "The executor did not register the next node");
+    }
+
+    // A Shutdown can still dispose the native node after the owner published it. The owner then
+    // releases the node like any node of a context that shut down.
+    private static void CheckNodeDisposedAfterPublicationIsReleased(
+        object owner, Func<string, ROS2Node> createNode, Func<ROS2Node, bool> removeNode)
+    {
+        const string name = "disposed_after_publication";
+        ROS2Node node = createNode(name);
+        Check(NativeNodeCount(owner) == 1, "The executor did not register the node");
+
+        int disposedClocks = 0;
+        int nativeRemovals = Ros2cs.RemoveNodeCalls;
+        ((Ros2cs.NativeNode)node.NativeNode).IsDisposed = true;
+        ROS2Clock.OnDispose = () => disposedClocks++;
+        Ros2cs.NodeOutcome = ReleaseLikeRos2cs;
+        try
+        {
+            Check(removeNode(node), "The owner did not release a node disposed after publication");
+        }
+        finally
+        {
+            ROS2Clock.OnDispose = null;
+            Ros2cs.NodeOutcome = _ => NativeReleaseResult.Succeeded;
+        }
+
+        Check(node.IsReleasedSuccessfully, "The facade did not record a successful release");
+        Check(disposedClocks == 1, "The released node did not dispose its clock exactly once");
+        Check(Ros2cs.RemoveNodeCalls - nativeRemovals == 1, "The owner did not ask ros2cs for the native outcome");
+        Check(NativeNodeCount(owner) == 0, "The released node stayed in the executor");
+        Check(createNode(name) != null, "A released node must leave its name available");
     }
 
     private static void SuccessfulInitClearsPriorNodeReleaseErrors()

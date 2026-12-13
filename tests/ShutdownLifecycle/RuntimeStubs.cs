@@ -48,8 +48,12 @@ namespace ROS2
     public sealed class ROS2Clock : IDisposable
     {
         [ThreadStatic]
+        internal static Action OnCreate;
+
+        [ThreadStatic]
         internal static Action OnDispose;
 
+        public ROS2Clock() => OnCreate?.Invoke();
         public void Dispose() => OnDispose?.Invoke();
         internal void UpdateROSTimestamp(ref MessageWithHeader message) => throw new NotSupportedException();
     }
@@ -58,9 +62,9 @@ namespace ROS2
 
     internal static class Ros2cs
     {
-        private sealed class NativeNode : INode
+        internal sealed class NativeNode : INode
         {
-            public bool IsDisposed { get; init; }
+            public bool IsDisposed { get; set; }
         }
 
         private static bool initialized;
@@ -68,7 +72,7 @@ namespace ROS2
         private static Exception terminalShutdownError;
         internal static int ShutdownCalls;
         internal static int RemoveNodeCalls;
-        internal static bool DisposeCreatedNodeBeforeReturn;
+        internal static Action<NativeNode> OnNodeCreated;
         internal static Action OnShutdown = () => { };
         internal static Func<NativeReleaseResult> ShutdownOutcome = () => NativeReleaseResult.Succeeded;
         internal static Func<INode, NativeReleaseResult> NodeOutcome = _ => NativeReleaseResult.Succeeded;
@@ -99,7 +103,12 @@ namespace ROS2
 
         internal static bool Ok() => initialized;
         internal static string GetRMWImplementation() => OnGetRmwImplementation();
-        internal static INode CreateNode(string name) => new NativeNode { IsDisposed = DisposeCreatedNodeBeforeReturn };
+        internal static INode CreateNode(string name)
+        {
+            var node = new NativeNode();
+            OnNodeCreated?.Invoke(node);
+            return node;
+        }
         internal static void SpinOnce(System.Collections.Generic.List<INode> nodes, double timeout) { }
 
         internal static bool RemoveNode(INode node)
